@@ -28,9 +28,9 @@ monaco.editor.defineTheme("vcode", {
     { token: "string", foreground: "a0d6a4" },
   ],
   colors: {
-    "editor.background": "#121518",
-    "editor.lineHighlightBackground": "#191e23",
-    "editorLineNumber.foreground": "#59636b",
+    "editor.background": "#10121b",
+    "editor.lineHighlightBackground": "#191e2c",
+    "editorLineNumber.foreground": "#788198",
     "editorCursor.foreground": "#69e1bc",
   },
 });
@@ -85,7 +85,9 @@ export function Editor({ doc, onChange, save, diagnostics, complete, config }) {
         ),
       "inlineSuggestionVisible",
     );
-    editor.onDidChangeModelContent(() => onChange(model.getValue()));
+    editor.onDidChangeModelContent(() =>
+      onChange(model.getValue(undefined, true)),
+    );
     editor.onDidChangeCursorSelection(() => {
       doc.selection = model.getValueInRange(editor.getSelection());
     });

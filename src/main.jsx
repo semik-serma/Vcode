@@ -1,7 +1,17 @@
 import React, { useState, useEffect, useRef } from "react";
+import { Connection } from "./Connection";
+import { ConsolePanel } from "./Terminal";
+import { TerminalSquare, KeyRound } from "lucide-react";
 import { createRoot } from "react-dom/client";
 import {
   FolderOpen,
+  FileText,
+  Image,
+  FilePlus2,
+  Sparkles,
+  Folder,
+  ArrowUpRight,
+  Braces,
   Files,
   History,
   Brain,
@@ -26,6 +36,111 @@ import {
 } from "lucide-react";
 import { Editor, Diff } from "./editor";
 import "./style.css";
+import { Preview } from "./Preview";
+const kind = (name) =>
+  /\.pdf$/i.test(name)
+    ? "pdf"
+    : /\.(jpe?g|png|webp|gif|avif|bmp)$/i.test(name)
+      ? "image"
+      : null;
+const projectName = () =>
+  s.root?.split(/[\\/]/).filter(Boolean).pop() || s.root;
+function Mark({ name }) {
+  const type = kind(name) || name.split(".").pop().toLowerCase();
+  const G =
+    type === "image"
+      ? Image
+      : type === "json"
+        ? Braces
+        : ["txt", "md", "pdf"].includes(type)
+          ? FileText
+          : FileCode2;
+  return (
+    <G
+      size={15}
+      style={{
+        color:
+          {
+            image: "#bd9aff",
+            pdf: "#ff8c90",
+            txt: "#aac7de",
+            md: "#72bfff",
+            js: "#f6cc76",
+            json: "#fac979",
+            css: "#99a7ff",
+            jsx: "#6de3df",
+          }[type] || "#78baff",
+      }}
+    />
+  );
+}
+function Tree({ files, filter }) {
+  const [fold, toggle] = useState(new Set());
+  const tree = new Map();
+  for (const name of files) {
+    let at = tree;
+    const path = name.split("/");
+    path.forEach((part, i) => {
+      if (!at.has(part)) at.set(part, i === path.length - 1 ? name : new Map());
+      at = at.get(part);
+    });
+  }
+  function rows(items, prefix = "", level = 0) {
+    return [...items]
+      .sort(
+        (a, b) =>
+          Number(b[1] instanceof Map) - Number(a[1] instanceof Map) ||
+          a[0].localeCompare(b[0], undefined, { numeric: true }),
+      )
+      .map(([label, item]) => {
+        const name = prefix + label,
+          dir = item instanceof Map,
+          expanded = dir && (!fold.has(name) || filter);
+        return (
+          <React.Fragment key={name}>
+            <button
+              title={name}
+              style={{ paddingLeft: 10 + level * 14 }}
+              className={"file " + (s.doc?.name === name ? "active" : "")}
+              aria-expanded={dir ? !!expanded : undefined}
+              onClick={() => {
+                if (!dir) return edit(name);
+                const next = new Set(fold);
+                if (!next.delete(name)) next.add(name);
+                toggle(next);
+              }}
+            >
+              {dir ? (
+                <>
+                  <ChevronRight
+                    size={12}
+                    style={{ transform: expanded ? "rotate(90deg)" : "" }}
+                  />
+                  <Folder size={15} />
+                </>
+              ) : (
+                <Mark name={name} />
+              )}
+              <span>{label}</span>
+            </button>
+            {expanded && rows(item, name + "/", level + 1)}
+          </React.Fragment>
+        );
+      });
+  }
+  return files.length ? (
+    rows(tree)
+  ) : (
+    <p style={{ padding: 14 }}>
+      {filter ? "No matching files" : "No files yet"}
+    </p>
+  );
+}
+function findFile() {
+  update({ hideFiles: false });
+  requestAnimationFrame(() => document.querySelector(".filter input")?.focus());
+}
+
 const { call, listen } = window.vcode;
 const root = createRoot(document.getElementById("root"));
 const empty = () => ({
@@ -55,7 +170,12 @@ function update(patch) {
   render();
 }
 function fail(error) {
-  update({ error: error.message || String(error) });
+  update({
+    error: (error.message || String(error)).replace(
+      /^Error invoking remote method .+?: Error: /,
+      "",
+    ),
+  });
 }
 window.addEventListener("unhandledrejection", (e) => {
   e.preventDefault();
@@ -75,6 +195,11 @@ async function open() {
     !confirm("Discard unsaved changes and open another workspace?")
   )
     return;
+  if (
+    s.hasShell &&
+    !confirm("Switching folders will close the running terminal. Continue?")
+  )
+    return;
   const project = await call("open");
   if (!project) return;
   s = { ...empty(), ...project };
@@ -85,9 +210,13 @@ async function edit(name, line) {
   const current = s;
   let doc = s.docs.find((d) => d.name === name);
   if (!doc) {
-    const before = await call("read", name);
+    const type = kind(name);
+    const data = await call(type ? "previewBytes" : "read", name);
+    const before = type ? null : data;
     if (current !== s) return;
-    doc = { name, before, content: before ?? "", dirty: before === null };
+    doc = type
+      ? { name, kind: type, bytes: data }
+      : { name, before, content: before ?? "", dirty: before === null };
     s.docs.push(doc);
   }
   doc.line = line;
@@ -119,7 +248,7 @@ async function save(doc) {
 async function reloadChanged() {
   const current = s;
   for (const doc of [...current.docs]) {
-    if (doc.dirty) continue;
+    if (doc.dirty || doc.kind) continue;
     const before = await call("read", doc.name);
     if (doc.dirty || doc.before === before || current !== s) continue;
     if (before === null) closeDoc(doc);
@@ -145,6 +274,7 @@ listen((event) => {
   render();
 });
 function attach(names) {
+  names = names.filter((n) => !kind(n));
   update({ context: [...new Set([...s.context, ...names])] });
 }
 function extra(label, text) {
@@ -170,6 +300,15 @@ async function run(mode, text, team, token) {
   const current = s;
   const id = crypto.randomUUID();
   const completion = mode === "Complete";
+  const target = team?.model || s.config.models[mode] || s.config.model;
+  if (
+    !target?.includes("/") ||
+    !target.split("/").slice(1).join("") ||
+    (s.config.localOnly && !target.startsWith("Local/"))
+  ) {
+    if (!completion) update({ panel: "Models & usage", error: "" });
+    return;
+  }
   const entry = { id, mode, text, team, state: "Starting" };
   s.runs[id] = entry;
   if (team) team.run = id;
@@ -334,19 +473,18 @@ function Explorer() {
         />
       </div>
       <div className="scroll">
-        {s.files
-          .filter((file) => file.toLowerCase().includes(filter.toLowerCase()))
-          .map((file) => (
-            <button
-              className={"file " + (s.doc?.name === file ? "active" : "")}
-              key={file}
-              title={file}
-              onClick={() => edit(file)}
-            >
-              <FileCode2 size={14} />
-              {file}
-            </button>
-          ))}
+        <div className="dir">
+          {projectName()}
+          <i />
+          {s.files.length}
+        </div>
+        <Tree
+          key={s.root}
+          files={s.files.filter((file) =>
+            file.toLowerCase().includes(filter.toLowerCase()),
+          )}
+          filter={filter}
+        />
       </div>
     </aside>
   );
@@ -555,11 +693,11 @@ function Chat() {
       <div className="messages scroll" ref={ref}>
         {!s.messages.length && !active && (
           <div className="intro">
-            <span className="spark">✧</span>
-            <h2>Work with your code</h2>
+            <Sparkles className="spark" size={26} />
+            <h2>What are we building?</h2>
             <p>
               {s.config.strict
-                ? "Attach files to share with the model."
+                ? "Choose a task and attach the files you want to share."
                 : "Automatic context can discover relevant project files."}
             </p>
             {[
@@ -569,14 +707,16 @@ function Chat() {
             ].map((label, i) => (
               <button
                 key={label}
-                disabled={!s.doc}
                 onClick={() => {
-                  attach([s.doc.name]);
+                  if (s.doc && !s.doc.kind) attach([s.doc.name]);
+                  else show("Context Manager");
                   update({ mode: ["Ask", "Plan", "Debug"][i], prompt: label });
                 }}
               >
-                <ChevronRight size={14} />
+                {React.createElement([FileText, Layers, Bug][i], { size: 15 })}
                 {label}
+                <i />
+                <ArrowUpRight size={14} />
               </button>
             ))}
           </div>
@@ -634,7 +774,7 @@ function Chat() {
         <progress value={contextBytes} max={s.config.context} />
         {mention && (
           <div className="choices">
-            {[...shortcuts, ...s.files]
+            {[...shortcuts, ...s.files.filter((n) => !kind(n))]
               .filter((name) => name.includes(mention[1]))
               .slice(0, 10)
               .map((name) => (
@@ -731,24 +871,80 @@ function Chat() {
     </section>
   );
 }
+function toggleTerminal() {
+  update({ hasShell: true, shellVisible: !s.shellVisible });
+}
 function App() {
+  useEffect(() => {
+    const key = (e) => {
+      if (
+        s.root &&
+        !s.panel &&
+        !s.input &&
+        !s.permissions.length &&
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey
+      ) {
+        const action = {
+          "`": toggleTerminal,
+          p: findFile,
+          n: promptPath,
+          b: () => update({ hideFiles: !s.hideFiles }),
+          l: () => {
+            update({ showChat: true });
+            requestAnimationFrame(() =>
+              document.querySelector(".composer textarea")?.focus(),
+            );
+          },
+        }[e.key.toLowerCase()];
+        if (action) {
+          e.preventDefault();
+          action();
+        }
+      }
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, []);
   const doc = s.doc;
   const usage = s.status.usage;
   const total = usage.reduce((sum, r) => sum + (r.total || 0), 0);
   return (
     <main>
       <header className="top">
-        <b className="logo">V</b>
+        <img className="logo" src="./vcode.png" alt="" />
         <strong>Vcode</strong>
+        <small className="edition">MIDNIGHT</small>
         <button onClick={open}>
           <FolderOpen size={15} />
           Open folder
         </button>
         <i />
-        <span className="path">{s.root}</span>
+        {s.root && (
+          <button className="path" onClick={findFile} title={s.root}>
+            <Search size={14} />
+            {projectName()}
+            <i />
+            <kbd>Ctrl P</kbd>
+          </button>
+        )}
         <i />
         {s.root && (
           <>
+            <button
+              className="providerBtn"
+              onClick={() => show("Models & usage")}
+            >
+              <KeyRound size={15} />
+              AI providers
+            </button>
+            <button
+              title="Toggle terminal (Ctrl + backtick)"
+              onClick={toggleTerminal}
+            >
+              <TerminalSquare size={16} />
+              Terminal
+            </button>
             <button onClick={() => call("stop")} className="stop">
               <Square size={12} />
               Stop all agents
@@ -801,6 +997,7 @@ function App() {
                 {s.docs.map((d) => (
                   <div key={d.name} className={doc === d ? "active" : ""}>
                     <button onClick={() => update({ doc: d })}>
+                      <Mark name={d.name} />
                       {d.name.split("/").pop()}
                       {d.dirty ? " •" : ""}
                     </button>
@@ -815,43 +1012,94 @@ function App() {
               <header className="crumb">
                 {doc.name}
                 <i />
-                <button onClick={() => attach([doc.name])}>+ Context</button>
-                <Icon icon={Save} label="Save file" onClick={() => save(doc)} />
+                {doc.kind ? (
+                  <small>Read only</small>
+                ) : (
+                  <>
+                    <button onClick={() => attach([doc.name])}>
+                      + Context
+                    </button>
+                    <Icon
+                      icon={Save}
+                      label="Save file"
+                      onClick={() => save(doc)}
+                    />
+                  </>
+                )}
               </header>
-              <Editor
-                doc={doc}
-                config={s.config}
-                onChange={(content) => {
-                  doc.content = content;
-                  doc.dirty = content !== doc.before;
-                  render();
-                }}
-                save={() => save(doc)}
-                diagnostics={(items) =>
-                  update({
-                    diagnostics: [
-                      ...s.diagnostics.filter((d) => d.file !== doc.name),
-                      ...items.map((d) => ({ ...d, file: doc.name })),
-                    ],
-                  })
-                }
-                complete={(text, token) => run("Complete", text, null, token)}
-              />
+              {doc.kind ? (
+                <Preview key={doc.name} doc={doc} />
+              ) : (
+                <Editor
+                  doc={doc}
+                  config={s.config}
+                  onChange={(content) => {
+                    doc.content = content;
+                    doc.dirty = content !== doc.before;
+                    render();
+                  }}
+                  save={() => save(doc)}
+                  diagnostics={(items) =>
+                    update({
+                      diagnostics: [
+                        ...s.diagnostics.filter((d) => d.file !== doc.name),
+                        ...items.map((d) => ({ ...d, file: doc.name })),
+                      ],
+                    })
+                  }
+                  complete={(text, token) => run("Complete", text, null, token)}
+                />
+              )}
             </>
           ) : (
             <div className="welcome">
-              <b className="logo">V</b>
-              <h1>{s.root ? "Select a file" : "Vcode"}</h1>
+              <img className="logo" src="./vcode.png" alt="" />
+              <h1>{s.root ? projectName() : "Vcode"}</h1>
               <p>
                 {s.root
-                  ? "Open a file from the explorer to start editing."
-                  : "Open a project to start coding with local AI."}
+                  ? "Choose where to start."
+                  : "Open a folder to start your workspace."}
               </p>
-              <button className="primary" onClick={s.root ? promptPath : open}>
-                <FolderOpen size={17} />
-                {s.root ? "New file" : "Open project folder"}
-              </button>
+              {!s.root ? (
+                <button className="primary" onClick={open}>
+                  <FolderOpen size={17} />
+                  Open folder
+                </button>
+              ) : (
+                <div className="actions">
+                  {[
+                    [Search, "Find a file", findFile, "Ctrl P"],
+                    [FilePlus2, "New file", promptPath, "Ctrl N"],
+                    [
+                      Sparkles,
+                      "Ask Vcode",
+                      () => {
+                        update({ showChat: true });
+                        requestAnimationFrame(() =>
+                          document.querySelector(".composer textarea")?.focus(),
+                        );
+                      },
+                      "Ctrl L",
+                    ],
+                    [FolderOpen, "Switch folder", open, ""],
+                  ].map(([G, title, action, key]) => (
+                    <button key={title} onClick={action}>
+                      <G size={17} />
+                      {title}
+                      <i />
+                      {key ? <kbd>{key}</kbd> : <ArrowUpRight size={15} />}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
+          )}
+          {s.hasShell && (
+            <ConsolePanel
+              visible={s.shellVisible}
+              hide={toggleTerminal}
+              close={() => update({ hasShell: false, shellVisible: false })}
+            />
           )}
         </section>
         {s.root && s.showChat && <Chat />}
@@ -931,7 +1179,7 @@ function Tools() {
   const [config, set] = useState(() => structuredClone(s.config));
   const [filter, search] = useState("");
   const [item, select] = useState(null);
-  const [loading, busy] = useState(false);
+
   const [note, write] = useState({ category: "Custom Memories", text: "" });
   const [team, assign] = useState({
     name: "Frontend",
@@ -943,7 +1191,7 @@ function Tools() {
   const [url, address] = useState("http://localhost:5173");
   const [size, resize] = useState("1280x800");
   const [zoom, scale] = useState(1);
-  const [provider, choose] = useState("Local");
+
   const [price, rate] = useState({});
   const [range, period] = useState(30);
   const field = (key, label, type = "number") => (
@@ -984,15 +1232,6 @@ function Tools() {
       </button>
     </footer>
   );
-  async function discover() {
-    busy(true);
-    try {
-      await apply(false);
-      update({ models: await call("models", provider) });
-    } finally {
-      busy(false);
-    }
-  }
   async function preview(action) {
     const [width, height] = size.split("x").map(Number);
     const shot = await call("preview", { action, url, width, height, zoom });
@@ -1058,36 +1297,7 @@ function Tools() {
     <Panel title={s.panel} wide={!!item && s.panel !== "Live Preview"}>
       {s.panel === "Models & usage" && (
         <>
-          <h3>Connection</h3>
-          {check("localOnly", "Local Only")}
-          {field("url", "Local OpenAI-compatible URL", "text")}
-          <div className="row">
-            <select value={provider} onChange={(e) => choose(e.target.value)}>
-              {["Local", "NVIDIA", "OpenRouter", "Gemini", "OpenAI"].map(
-                (name) => (
-                  <option key={name}>{name}</option>
-                ),
-              )}
-            </select>
-            <button disabled={loading} onClick={discover}>
-              {loading ? "Connecting…" : "Save & discover models"}
-            </button>
-          </div>
-          <small>
-            Ollama uses port 11434 and LM Studio uses 1234. Include /v1. Cloud
-            credentials come from environment variables.
-          </small>
-          {s.models.map((m) => (
-            <button
-              className="file"
-              key={m.id}
-              onClick={() => set({ ...config, model: m.id })}
-            >
-              {m.id} {m.context && "· " + m.context}{" "}
-              {m.capabilities?.join(", ")}
-            </button>
-          ))}
-          {field("model", "Default model · Provider/model-id", "text")}
+          <Connection config={config} set={set} save={apply} />
           <details>
             <summary>Workflow overrides</summary>
             {["Ask", "Plan", "Agent", "Complete", "Debug"].map((key) => (
@@ -1307,7 +1517,7 @@ function Tools() {
           </button>
           <div className="list">
             {s.files
-              .filter((name) => name.includes(filter))
+              .filter((name) => !kind(name) && name.includes(filter))
               .map((name) => (
                 <label key={name}>
                   <input

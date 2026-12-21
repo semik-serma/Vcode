@@ -1,4 +1,11 @@
-const { app, BrowserWindow, ipcMain, dialog, session } = require("electron");
+const {
+  safeStorage,
+  app,
+  BrowserWindow,
+  ipcMain,
+  dialog,
+  session,
+} = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const { randomUUID } = require("node:crypto");
@@ -7,6 +14,10 @@ const { defaults, discover, endpoint } = require("./provider.cjs");
 const { Engine } = require("./engine.cjs");
 const smoke = process.argv.includes("--smoke");
 let win, ws, engine, storage, probe;
+const keys = require("./keys.cjs");
+const terminal = require("./terminal.cjs").createTerminal((event) => {
+  if (win && !win.isDestroyed()) win.webContents.send("terminal", event);
+});
 const pending = new Map();
 const emit = (event) => {
   if (!win.isDestroyed()) win.webContents.send("activity", event);
@@ -42,6 +53,7 @@ function open(root) {
   const files = next.files();
   viewer?.close();
   viewer = null;
+  terminal.close();
   ws?.db.close();
   ws = next;
   engine = new Engine(ws, config, emit, approve);
@@ -105,8 +117,18 @@ async function invoke(action, data) {
   if (action === "stop") return stop();
   if (!ws) throw Error("Open a workspace first");
   switch (action) {
+    case "terminal":
+      return terminal.handle(data.action, data.value, ws.root);
+    case "keyStatus":
+      return keys.status(data);
+    case "storeKey":
+      if (engine.runs.size)
+        throw Error("Stop tasks before changing credentials");
+      return keys.put(data.provider, data.key);
     case "files":
       return ws.files();
+    case "previewBytes":
+      return ws.previewBytes(data);
     case "read":
       return ws.read(data);
     case "save":
@@ -290,6 +312,7 @@ function localPreview(value) {
 app
   .whenReady()
   .then(async () => {
+    keys.setup(path.join(app.getPath("userData"), "credentials"), safeStorage);
     storage = smoke
       ? ":memory:"
       : path.join(app.getPath("userData"), "vcode.sqlite");
@@ -297,6 +320,10 @@ app
       cb(false),
     );
     win = new BrowserWindow({
+      icon: path.join(
+        __dirname,
+        process.platform === "win32" ? "vcode.ico" : "../public/vcode.png",
+      ),
       width: 1480,
       height: 920,
       minWidth: 1050,
@@ -313,7 +340,10 @@ app
     win.setMenu(null);
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     win.webContents.on("will-navigate", (event) => event.preventDefault());
-    win.on("closed", stop);
+    win.on("closed", () => {
+      terminal.close();
+      stop();
+    });
     ipcMain.handle("vcode", (event, action, data) => {
       if (
         event.sender !== win.webContents ||

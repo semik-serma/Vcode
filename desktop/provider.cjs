@@ -56,8 +56,12 @@ function endpoint(config, provider) {
   if (config.localOnly) throw Error("Local Only blocks cloud providers");
   if (!Object.hasOwn(clouds, provider)) throw Error("Unknown provider");
   const [url, key] = clouds[provider];
-  if (!process.env[key]) throw Error("Set " + key + " before launching Vcode");
-  return [url, process.env[key]];
+  const secret = require("./keys.cjs").get(provider);
+  if (!secret)
+    throw Error(
+      "Add your " + provider + " API key in AI providers or set " + key,
+    );
+  return [url, secret];
 }
 function route(config, mode) {
   const selected = config.models[mode] || config.model;
@@ -78,6 +82,14 @@ async function request(url, key, signal, body) {
     },
     body: body && JSON.stringify(body),
   });
+  if (response.status === 401)
+    throw Error("Key rejected (401). Check the provider and API key.");
+  if (response.status === 403)
+    throw Error("Access denied (403). Check key permissions and model access.");
+  if (response.status === 429)
+    throw Error(
+      "Request limit or quota reached (429). Check your provider account.",
+    );
   if (!response.ok)
     throw Error(
       "Provider returned HTTP " + response.status + " " + response.statusText,
@@ -87,12 +99,19 @@ async function request(url, key, signal, body) {
 async function discover(config, provider, signal) {
   const [url, key] = endpoint(config, provider);
   const result = await request(url + "/models", key, signal);
-  return result.data.map((m) => ({
-    id: provider + "/" + m.id,
-    context: m.context_length,
-    capabilities: m.architecture?.input_modalities,
-    pricing: m.pricing,
-  }));
+  if (!Array.isArray(result.data))
+    throw Error("Cannot list models. Enter a model ID manually.");
+  return result.data
+    .filter((m) => typeof m?.id === "string")
+    .map((m) => ({
+      id:
+        provider +
+        "/" +
+        (provider === "Gemini" ? m.id.replace(/^models\//, "") : m.id),
+      context: m.context_length,
+      capabilities: m.architecture?.input_modalities,
+      pricing: m.pricing,
+    }));
 }
 class Ledger {
   constructor(workspace) {
@@ -157,8 +176,9 @@ class Ledger {
       data = await request(url + "/chat/completions", key, signal, {
         model,
         messages,
-        max_tokens: limit,
-        temperature: config.temperature,
+        ...(provider === "OpenAI"
+          ? { max_completion_tokens: limit }
+          : { max_tokens: limit, temperature: config.temperature }),
       });
       const answer = data.choices?.[0]?.message?.content;
       if (typeof answer !== "string" || !answer.trim())
