@@ -10,7 +10,7 @@ Status values are **Not started**, **In progress**, **Implemented**, **Tested**,
 | Context Manager | In progress | Saved files and path prefixes, selections, diagnostics, last eight messages, memory, strict and automatic modes, ignore rules and payload review | Full mention resolution, Git and terminal sources, exact per-model token breakdown, pinning and compression |
 | Ask Mode | Requires live verification | Read-only responses, editor selection transfer, clickable path and line references, Agent handoff | Check citation and answer quality against real projects and providers |
 | Plan Mode | In progress | Structured plan parsing, inline editing, approval checkboxes, dependency checks, regeneration and handoff | Persist plan revisions, track step completion, validate complex dependency graphs and provider output |
-| Model switching | In progress | Model discovery and explicit provider/model selection for five workflows, opt-in message history | Capability and attachment validation, favorites, routing, voice and vision workflows |
+| Model switching | In progress | Encrypted API key management, model discovery and explicit provider/model selection for five workflows, opt-in message history | Capability and attachment validation, favorites, routing, voice and vision workflows |
 | Local AI | Requires live verification | Loopback OpenAI-compatible discovery and chat, Local Only default, redirect rejection, configurable temperature and limits | Test Ollama, LM Studio and custom endpoints with installed models and validate capabilities |
 | Token and cost monitor | In progress | Provider-reported token fields, failures, latency, workspace usage, daily token bars, request reservations, configurable USD rates and NPR display | Cross-workspace limits, warning thresholds, remaining charts, media accounting and reconciliation |
 | Vcode Time Machine | In progress | Per-file checkpoints, recovery before restore, stale-write checks, side-by-side diff, pin, rename and delete | Multi-file snapshots and restore, retention, incremental storage and coverage for shell side effects |
@@ -24,6 +24,7 @@ Status values are **Not started**, **In progress**, **Implemented**, **Tested**,
 ## Verification evidence
 
 - **Tested** with Node 24 on Windows. Twelve checks in `test/core.test.cjs` exercise path restrictions, recovery, read-only dispatch, permissions, cancellation, draft isolation, merge conflicts, provider restrictions and budget reservations. A loopback HTTP fixture exercises a real text write and command exit through the agent protocol.
+- **Tested** two provider-key checks with mocked requests for OpenAI, OpenRouter, NVIDIA and Gemini. The Windows Electron smoke test uses disposable keys to verify masked entry, encryption and decryption, provider switching, replacement and removal.
 - **Implemented** production bundling with Vite and local Monaco workers. The hidden Electron smoke test uses a temporary workspace and in-memory SQLite.
 - **Requires live verification** for real inference, model compatibility and pricing, preview interaction, typing latency, long-running processes, and concurrent activity on real projects. The loopback test fixture exercises the protocol only.
 

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
   FolderOpen,
+  KeyRound,
   Files,
   History,
   Brain,
@@ -25,6 +26,7 @@ import {
   Layers,
 } from "lucide-react";
 import { Editor, Diff } from "./editor";
+import { cloudProviders, KeySettings, ProviderKey } from "./provider-keys";
 import "./style.css";
 const { call, listen } = window.vcode;
 const root = createRoot(document.getElementById("root"));
@@ -77,7 +79,11 @@ async function open() {
     return;
   const project = await call("open");
   if (!project) return;
-  s = { ...empty(), ...project };
+  s = {
+    ...empty(),
+    ...project,
+    preferredProvider: s.root ? undefined : s.preferredProvider,
+  };
   render();
   await refresh();
 }
@@ -747,6 +753,9 @@ function App() {
         <i />
         <span className="path">{s.root}</span>
         <i />
+        <button onClick={() => show("API keys")}>
+          <KeyRound size={15} /> API keys
+        </button>
         {s.root && (
           <>
             <button onClick={() => call("stop")} className="stop">
@@ -884,7 +893,32 @@ function App() {
           <span>Local Only by default</span>
         )}
       </footer>
-      {s.panel && <Tools key={s.panel} />}
+      {s.panel === "API keys" ? (
+        <Panel title="API keys">
+          <KeySettings
+            initialProvider={
+              s.preferredProvider || s.config?.model.split("/")[0]
+            }
+            onChange={(preferredProvider) =>
+              update({ models: [], preferredProvider })
+            }
+          />
+          <p>
+            {!s.root && "Open a project folder. "}
+            {s.config?.localOnly !== false
+              ? "Turn off Local Only in Models & usage and select a cloud model."
+              : "Choose a model in Models & usage."}
+          </p>
+          <footer>
+            <i />
+            <button onClick={s.root ? () => show("Models & usage") : open}>
+              {s.root ? "Models & usage" : "Open folder"}
+            </button>
+          </footer>
+        </Panel>
+      ) : (
+        s.panel && <Tools key={s.panel} />
+      )}
       {s.input && <InputPanel />}
       {s.permissions[0] && <Permission item={s.permissions[0]} />}
       {s.error && (
@@ -943,7 +977,9 @@ function Tools() {
   const [url, address] = useState("http://localhost:5173");
   const [size, resize] = useState("1280x800");
   const [zoom, scale] = useState(1);
-  const [provider, choose] = useState("Local");
+  const [provider, choose] = useState(
+    s.preferredProvider || config.model.split("/")[0] || "Local",
+  );
   const [price, rate] = useState({});
   const [range, period] = useState(30);
   const field = (key, label, type = "number") => (
@@ -973,7 +1009,11 @@ function Tools() {
   );
   async function apply(close = true) {
     const saved = await call("config", config);
-    update({ config: saved, panel: close ? null : s.panel });
+    update({
+      config: saved,
+      panel: close ? null : s.panel,
+      preferredProvider: undefined,
+    });
     await refresh();
   }
   const saveSettings = (
@@ -1060,33 +1100,57 @@ function Tools() {
         <>
           <h3>Connection</h3>
           {check("localOnly", "Local Only")}
-          {field("url", "Local OpenAI-compatible URL", "text")}
           <div className="row">
-            <select value={provider} onChange={(e) => choose(e.target.value)}>
-              {["Local", "NVIDIA", "OpenRouter", "Gemini", "OpenAI"].map(
-                (name) => (
-                  <option key={name}>{name}</option>
-                ),
-              )}
+            <select
+              aria-label="Model provider"
+              disabled={loading}
+              value={provider}
+              onChange={(e) => choose(e.target.value)}
+            >
+              {["Local", ...cloudProviders].map((name) => (
+                <option key={name}>{name}</option>
+              ))}
             </select>
-            <button disabled={loading} onClick={discover}>
+            <button
+              disabled={loading || (config.localOnly && provider !== "Local")}
+              onClick={discover}
+            >
               {loading ? "Connecting…" : "Save & discover models"}
             </button>
           </div>
-          <small>
-            Ollama uses port 11434 and LM Studio uses 1234. Include /v1. Cloud
-            credentials come from environment variables.
-          </small>
-          {s.models.map((m) => (
-            <button
-              className="file"
-              key={m.id}
-              onClick={() => set({ ...config, model: m.id })}
-            >
-              {m.id} {m.context && "· " + m.context}{" "}
-              {m.capabilities?.join(", ")}
-            </button>
-          ))}
+          {provider === "Local" ? (
+            <>
+              {field("url", "Local OpenAI-compatible URL", "text")}
+              <small>
+                Ollama uses port 11434 and LM Studio uses 1234. Include /v1.
+              </small>
+            </>
+          ) : (
+            <>
+              <ProviderKey
+                key={provider}
+                provider={provider}
+                onChange={() =>
+                  update({ models: [], preferredProvider: provider })
+                }
+              />
+              {config.localOnly && (
+                <p>Turn off Local Only to discover and use cloud models.</p>
+              )}
+            </>
+          )}
+          {s.models
+            .filter((m) => m.id.startsWith(provider + "/"))
+            .map((m) => (
+              <button
+                className="file"
+                key={m.id}
+                onClick={() => set({ ...config, model: m.id })}
+              >
+                {m.id} {m.context && "· " + m.context}{" "}
+                {m.capabilities?.join(", ")}
+              </button>
+            ))}
           {field("model", "Default model · Provider/model-id", "text")}
           <details>
             <summary>Workflow overrides</summary>

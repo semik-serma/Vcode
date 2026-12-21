@@ -455,3 +455,13 @@ progress {
   z-index: 20;
   overflow-wrap: anywhere;
 }
+.provider-key {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 4px 14px 14px;
+  margin: 14px 0;
+  background: #14171b;
+}
+.provider-key [role="status"] {
+  color: var(--accent);
+}

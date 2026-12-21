@@ -38,7 +38,7 @@ const defaults = {
   rate: 0,
   parallel: 1,
 };
-function endpoint(config, provider) {
+function endpoint(config, provider, keys) {
   if (provider === "Local") {
     const url = new URL(config.url);
     if (
@@ -55,16 +55,17 @@ function endpoint(config, provider) {
   }
   if (config.localOnly) throw Error("Local Only blocks cloud providers");
   if (!Object.hasOwn(clouds, provider)) throw Error("Unknown provider");
-  const [url, key] = clouds[provider];
-  if (!process.env[key]) throw Error("Set " + key + " before launching Vcode");
-  return [url, process.env[key]];
+  const [url, variable] = clouds[provider];
+  const key = keys?.read(provider) || process.env[variable];
+  if (!key) throw Error("Add your " + provider + " key in API keys");
+  return [url, key];
 }
-function route(config, mode) {
+function route(config, mode, keys) {
   const selected = config.models[mode] || config.model;
   const [provider, ...parts] = selected.split("/");
   const model = parts.join("/");
   if (!model) throw Error("Choose a model in Models & usage first");
-  const [url, key] = endpoint(config, provider);
+  const [url, key] = endpoint(config, provider, keys);
   return { provider, model, url, key, selected };
 }
 async function request(url, key, signal, body) {
@@ -84,8 +85,8 @@ async function request(url, key, signal, body) {
     );
   return response.json();
 }
-async function discover(config, provider, signal) {
-  const [url, key] = endpoint(config, provider);
+async function discover(config, provider, signal, keys) {
+  const [url, key] = endpoint(config, provider, keys);
   const result = await request(url + "/models", key, signal);
   return result.data.map((m) => ({
     id: provider + "/" + m.id,
@@ -95,13 +96,18 @@ async function discover(config, provider, signal) {
   }));
 }
 class Ledger {
-  constructor(workspace) {
+  constructor(workspace, keys) {
     this.ws = workspace;
+    this.keys = keys;
     this.reserved = new Map();
   }
   async complete(run, messages) {
     const { config, mode, signal, id } = run;
-    const { provider, model, url, key, selected } = route(config, mode);
+    const { provider, model, url, key, selected } = route(
+      config,
+      mode,
+      this.keys,
+    );
     const limit = mode === "Complete" ? config.length : config.output;
     const input =
       Buffer.byteLength(JSON.stringify(messages)) + messages.length * 16;
@@ -199,4 +205,4 @@ class Ledger {
     }
   }
 }
-module.exports = { defaults, route, endpoint, discover, Ledger };
+module.exports = { clouds, defaults, route, endpoint, discover, Ledger };

@@ -63,12 +63,12 @@ function runCommand(command, root, signal) {
   });
 }
 class Engine {
-  constructor(ws, config, emit, approve) {
+  constructor(ws, config, emit, approve, keys) {
     this.ws = ws;
     this.config = config;
     this.emit = emit;
     this.approve = approve;
-    this.ledger = new Ledger(ws);
+    this.ledger = new Ledger(ws, keys);
     this.runs = new Map();
     this.grants = new Set();
     this.drafts = new Map();
@@ -149,7 +149,7 @@ class Engine {
         throw Error("Concurrent agent limit reached");
       if (team.model) config.models.Agent = team.model;
     }
-    const { selected } = route(config, mode);
+    const { selected } = route(config, mode, this.ledger.keys);
     const controller = new AbortController();
     const signal = AbortSignal.any([
       controller.signal,

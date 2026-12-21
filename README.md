@@ -20,7 +20,9 @@ Open a project folder and select a file. Use **Ctrl+S** to save. The editor work
 3. Select **+ Context** on an open file to attach its saved contents. Use **@selection** to attach selected editor text. Review the outgoing request when prompted. Strict mode permits agent file operations only on the selected paths. Use **Add new path** for a file that does not exist yet.
 4. Ask a question or request a plan. Review and edit the tasks before approving them. Start implementation to transfer approved tasks to the agent. Use **Time Machine** for file comparisons and recovery.
 
-To use a cloud provider, set its environment variable before starting the app and disable Local Only in the workspace. Supported identifiers start with `OpenAI/`, `OpenRouter/`, `NVIDIA/` or `Gemini/`. Their respective variables are `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `NVIDIA_API_KEY` and `GEMINI_API_KEY`. Provider compatibility varies. Model requests use the chat completions API.
+For cloud models, click **API keys** in the top bar, choose OpenAI, OpenRouter, NVIDIA or Gemini, paste the key and click **Save key**. Open a folder, go to **Models & usage**, turn off **Local Only**, choose the provider and click **Save & discover models**. Select a model and save settings.
+
+Vcode uses Electron safeStorage to encrypt keys in a separate database under the app's user data directory. Keys are shared across workspaces on this device. Use **API keys** to replace or remove a saved key. The app falls back to `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `NVIDIA_API_KEY` or `GEMINI_API_KEY` when there is no saved key for that provider.
 
 ## Scope and storage
 

@@ -1,4 +1,12 @@
-const { app, BrowserWindow, ipcMain, dialog, session } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  dialog,
+  session,
+  safeStorage,
+} = require("electron");
+const { ProviderKeys } = require("./keys.cjs");
 const path = require("node:path");
 const fs = require("node:fs");
 const { randomUUID } = require("node:crypto");
@@ -6,7 +14,12 @@ const { Workspace, hash } = require("./workspace.cjs");
 const { defaults, discover, endpoint } = require("./provider.cjs");
 const { Engine } = require("./engine.cjs");
 const smoke = process.argv.includes("--smoke");
-let win, ws, engine, storage, probe;
+if (smoke) {
+  const cache = fs.mkdtempSync(path.join(app.getPath("temp"), "vcode-cache-"));
+  app.setPath("sessionData", cache);
+  app.once("quit", () => fs.rmSync(cache, { recursive: true, force: true, maxRetries: 3 }));
+}
+let win, ws, engine, storage, probe, keys;
 const pending = new Map();
 const emit = (event) => {
   if (!win.isDestroyed()) win.webContents.send("activity", event);
@@ -44,7 +57,7 @@ function open(root) {
   viewer = null;
   ws?.db.close();
   ws = next;
-  engine = new Engine(ws, config, emit, approve);
+  engine = new Engine(ws, config, emit, approve, keys);
   return { root: ws.root, config, files };
 }
 function status() {
@@ -95,6 +108,17 @@ function saveConfig(input) {
   return next;
 }
 async function invoke(action, data) {
+  if (action === "keyStatus") return keys.status(data.provider);
+  if (action === "saveKey" || action === "removeKey") {
+    if (engine?.runs.size)
+      throw Error("Stop active tasks before changing API keys");
+    const status =
+      action === "saveKey"
+        ? keys.save(data.provider, data.key)
+        : keys.remove(data.provider);
+    stop();
+    return status;
+  }
   if (action === "open") {
     const choice = await dialog.showOpenDialog(win, {
       properties: ["openDirectory"],
@@ -124,6 +148,7 @@ async function invoke(action, data) {
         engine.config,
         data,
         AbortSignal.any([probe.signal, AbortSignal.timeout(15000)]),
+        keys,
       );
     }
     case "run":
@@ -290,6 +315,13 @@ function localPreview(value) {
 app
   .whenReady()
   .then(async () => {
+    keys = new ProviderKeys(
+      smoke
+        ? ":memory:"
+        : path.join(app.getPath("userData"), "provider-keys.sqlite"),
+      safeStorage,
+    );
+    app.once("will-quit", () => keys.db.close());
     storage = smoke
       ? ":memory:"
       : path.join(app.getPath("userData"), "vcode.sqlite");
@@ -342,6 +374,7 @@ app
       );
     await win.loadFile(path.join(__dirname, "../dist/index.html"));
     if (smoke) {
+      await require("../test/keys.smoke.cjs")(win.webContents, keys);
       const outcome =
         await win.webContents.executeJavaScript("window.smokeTest()");
       console.log(outcome);
