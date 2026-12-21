@@ -1,0 +1,4 @@
+# Add project-specific exclusions using gitignore patterns.
+*.log
+.cache/
+tmp/
