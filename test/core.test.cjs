@@ -211,3 +211,29 @@ test("reservations prevent concurrent overspend and usage records reflect respon
   assert.equal(ws.list("usage")[0].total, 5);
   assert.equal(ws.list("usage")[0].cost, 0.000005);
 });
+
+test("TXT edits keep BOM and byte order", (t) => {
+  const { ws, root } = setup(t);
+  for (const type of ["utf8", "utf16le", "utf16be"]) {
+    const encode = (s) =>
+      type === "utf16be"
+        ? Buffer.from(s, "utf16le").swap16()
+        : Buffer.from(s, type);
+    const file = path.join(root, "notes.TXT");
+    const old = "\ufeffनमस्ते",
+      next = old + " Vcode";
+    fs.writeFileSync(file, encode(old));
+    assert.equal(ws.read("notes.TXT"), old);
+    ws.change("notes.TXT", old, next, {});
+    assert.deepEqual(fs.readFileSync(file), encode(next));
+  }
+});
+test("Preview bytes use the workspace boundary and stay outside text tools", (t) => {
+  const { ws, root } = setup(t);
+  const bytes = Buffer.from("%PDF-1.7\0");
+  fs.writeFileSync(path.join(root, "doc.pdf"), bytes);
+  assert.deepEqual(ws.previewBytes("doc.pdf"), bytes);
+  assert.throws(() => ws.read("doc.pdf"));
+  assert.throws(() => ws.previewBytes("../doc.pdf"));
+  assert.throws(() => ws.previewBytes("demo.js"));
+});

@@ -10,10 +10,14 @@
     "smoke": "electron . --smoke"
   },
   "dependencies": {
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
     "electron": "^40.10.6",
     "ignore": "^7.0.18",
     "lucide-react": "^1.94.0",
     "monaco-editor": "^0.55.1",
+    "node-pty": "1.1.0",
+    "pdfjs-dist": "5.4.624",
     "prettier": "^3.10.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

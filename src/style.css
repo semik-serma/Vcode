@@ -455,3 +455,375 @@ progress {
   z-index: 20;
   overflow-wrap: anywhere;
 }
+
+/* Midnight workspace */
+:root {
+  --line: #292e40;
+  --muted: #a0acc2;
+  --accent: #66efd0;
+  --violet: #b4a5ff;
+  --surface: #161926;
+  background: #10121b;
+  color: #eef1fc;
+}
+.top,
+.bar,
+nav {
+  background: #10121c;
+}
+.top {
+  height: 54px;
+  gap: 12px;
+}
+.top strong {
+  font-size: 17px;
+  letter-spacing: -0.55px;
+}
+.top .logo {
+  width: 32px;
+  height: 32px;
+}
+.logo,
+.welcome .logo {
+  background: none;
+}
+.top .path {
+  width: min(32vw, 480px);
+  background: #191d2c;
+  color: #c4cde0;
+}
+kbd {
+  font:
+    11px "Segoe UI",
+    sans-serif;
+  padding: 2px 6px;
+  border: 1px solid #ffffff20;
+  border-radius: 5px;
+  color: #aeb7cd;
+  background: #ffffff08;
+}
+button,
+input,
+select,
+textarea {
+  background: #202537;
+  border-color: #353c51;
+  border-radius: 8px;
+}
+button {
+  transition:
+    background 0.14s,
+    color 0.14s;
+}
+button:hover,
+.active {
+  background: #2b3046;
+}
+button:focus-visible,
+select:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--violet);
+  outline-offset: -2px;
+}
+.top .stop {
+  color: #ffa7ae;
+  background: #fc71850a;
+  border-color: #fc718534;
+}
+nav {
+  padding: 12px 8px;
+}
+nav .icon:last-child {
+  margin-top: auto;
+}
+nav .icon.active,
+.file.active {
+  background: #55edc215;
+  color: var(--accent);
+  box-shadow: inset 2px 0 var(--accent);
+}
+aside,
+.chat,
+.panel {
+  background: var(--surface);
+}
+aside {
+  width: clamp(208px, 18vw, 334px);
+}
+aside header,
+.chat header {
+  height: 46px;
+  color: #d0d8e9;
+  letter-spacing: 0.1em;
+}
+.chat header svg,
+.spark,
+.intro button svg:first-child {
+  color: var(--violet);
+}
+.filter {
+  border: 1px solid var(--line);
+  background: #10131e;
+  margin: 12px 11px 6px;
+  border-radius: 8px;
+  padding: 1px 10px;
+}
+.filter:focus-within {
+  border-color: var(--accent);
+}
+.filter input {
+  padding: 7px 0;
+  outline: none;
+}
+.dir {
+  display: flex;
+  padding: 11px 15px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #bac4db;
+  overflow-wrap: anywhere;
+}
+aside .scroll {
+  padding: 0 6px 12px;
+}
+.file {
+  height: 30px;
+  gap: 9px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: #c3cce0;
+}
+.file span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.file:hover,
+.icon:hover {
+  background: #23283b;
+}
+.center:has(.welcome) {
+  background:
+    radial-gradient(ellipse at 50% 39%, #8271ff1a, transparent 51%),
+    radial-gradient(#9899c113 0.85px, transparent 1px) center/20px 20px;
+}
+.welcome {
+  width: min(340px, 86%);
+  padding: 24px 0;
+}
+.welcome .logo {
+  width: 84px;
+  height: 84px;
+  filter: drop-shadow(0 9px 24px #745eff30);
+}
+.welcome h1 {
+  margin: 13px 0 4px;
+  font-size: 31px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.welcome p {
+  margin: 0 0 24px;
+}
+.actions {
+  display: grid;
+  gap: 6px;
+}
+.actions button,
+.intro button {
+  background: #1a1e2dc9;
+  border: 1px solid #30364c;
+  color: #dce2f3;
+  border-radius: 10px;
+  font-size: 13px;
+  gap: 12px;
+  padding: 11px 14px;
+  margin: 0;
+}
+.actions button svg:first-child {
+  color: var(--accent);
+}
+.actions button:hover,
+.intro button:hover {
+  background: #272b42;
+  border-color: #8274cc;
+}
+.intro {
+  margin: 32px 20px;
+}
+.intro h2 {
+  font-size: 20px;
+  letter-spacing: -0.45px;
+  margin: 12px 0 5px;
+}
+.intro p {
+  margin: 6px 0 21px;
+  line-height: 1.6;
+  color: #a4afc6;
+}
+.intro button {
+  width: 100%;
+  margin-top: 7px;
+  background: #1c2031;
+}
+.intro button svg:last-child {
+  color: #8791ad;
+}
+.composer {
+  padding: 13px;
+  border: 1px solid #464864;
+  background: #1e2234;
+  border-radius: 16px;
+  box-shadow: 0 8px 24px #0002;
+}
+.composer:focus-within {
+  border-color: #9b8ded;
+}
+.composer textarea {
+  font-size: 14px;
+  min-height: 82px;
+}
+.composer .primary {
+  border-radius: 10px;
+}
+.composer progress {
+  height: 4px;
+  accent-color: var(--violet);
+}
+.model {
+  color: #bcb5ec;
+  word-break: break-all;
+}
+.tabs,
+.bar,
+.crumb {
+  background: #131623;
+}
+.tabs .active,
+.tabs .active button {
+  background: #1e2434;
+}
+.crumb {
+  height: 40px;
+}
+.bar button:first-child {
+  color: var(--accent);
+}
+.reader {
+  justify-content: center;
+  background: #181c29;
+  letter-spacing: 0;
+}
+.reader button {
+  padding: 5px 8px;
+}
+.paper {
+  padding: 20px 0;
+  text-align: center;
+  background: #0c0e16;
+}
+.paper canvas,
+.paper img {
+  display: block;
+  margin: auto;
+  box-shadow: 0 4px 22px #0006;
+}
+.error {
+  right: auto;
+  left: 66px;
+  bottom: 38px;
+}
+.edition {
+  font-size: 10px;
+  letter-spacing: 1.25px;
+  color: #b4a5ff;
+}
+.top .providerBtn,
+.providers .chosen {
+  background: #66efd014;
+  color: var(--accent);
+  border-color: #66efd057;
+}
+.top .path {
+  width: min(26vw, 450px);
+}
+.top > button {
+  flex-shrink: 0;
+}
+.top > .path {
+  flex-shrink: 1;
+  min-width: 70px;
+  overflow: hidden;
+}
+.connect {
+  padding: 0 0 18px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 14px;
+}
+.connect h2 {
+  margin: 0 0 15px;
+}
+.providers {
+  display: flex;
+  gap: 5px;
+  margin-bottom: 16px;
+}
+.providers button {
+  flex: 1;
+}
+.connect label {
+  font-weight: 500;
+  margin: 14px 0;
+}
+.connect input,
+.connect select {
+  min-width: 0;
+  max-width: 100%;
+}
+.connect select {
+  flex: 1;
+}
+.connect small {
+  overflow-wrap: anywhere;
+}
+.connect .hint {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #afa0ff14;
+  color: #d4cbff;
+  line-height: 1.55;
+}
+.dock {
+  flex: none;
+  height: clamp(185px, 30vh, 400px);
+  background: #10121b;
+  border-top: 1px solid var(--line);
+}
+.dock header {
+  height: 36px;
+  color: var(--accent);
+}
+.dock button {
+  padding: 4px 6px;
+}
+.shell {
+  height: calc(100% - 36px);
+  padding: 8px 4px 0 12px;
+}
+.center:has(.dock:not([hidden])) .welcome {
+  overflow: auto;
+  padding: 12px 0;
+}
+.center:has(.dock:not([hidden])) .welcome .logo {
+  height: 42px;
+  width: 42px;
+}
+@media (max-width: 1230px) {
+  .top {
+    gap: 7px;
+  }
+  .edition {
+    display: none;
+  }
+}
