@@ -19,9 +19,26 @@ function Session({ tab, visible }) {
       fontFamily: "Cascadia Mono, Consolas, monospace",
       cursorBlink: true,
       theme: {
-        background: "#111217",
-        foreground: "#d6d9e2",
-        cursor: "#afa2ff",
+        background: "#181818",
+        foreground: "#CCCCCC",
+        cursor: "#AEAFAD",
+        selectionBackground: "#264F78",
+        black: "#1F1F1F",
+        red: "#CD3131",
+        green: "#0DBC79",
+        yellow: "#E5E510",
+        blue: "#2472C8",
+        magenta: "#BC3FBC",
+        cyan: "#11A8CD",
+        white: "#E5E5E5",
+        brightBlack: "#666666",
+        brightRed: "#F14C4C",
+        brightGreen: "#23D18B",
+        brightYellow: "#F5F543",
+        brightBlue: "#3B8EEA",
+        brightMagenta: "#D670D6",
+        brightCyan: "#29B8DB",
+        brightWhite: "#FFFFFF",
       },
     });
     const fit = new FitAddon();
@@ -117,9 +134,9 @@ export function ConsolePanel({
             onClick={() => switchPage(name)}
           >
             {name}
-            {name === "Problems" && diagnostics.length
-              ? " " + diagnostics.length
-              : ""}
+            {name === "Problems" && diagnostics.length ? (
+              <span className="badge">{diagnostics.length}</span>
+            ) : null}
           </button>
         ))}
         <i />

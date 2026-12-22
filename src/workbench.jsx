@@ -116,36 +116,39 @@ export function Title({ name, commands, palette, keys, stop, active }) {
           </div>
         )}
       </div>
-      <i />
-      <button className="commandSearch" onClick={palette}>
-        <Search size={14} />
-        {name || "Search commands"}
-        <i />
-        <kbd>Ctrl P</kbd>
+      <i className="spacer" />
+      <button className="commandSearch" onClick={palette} title="Search files or commands (Ctrl+P)">
+        <Search size={13} />
+        <span>{name || "Search commands"}</span>
+        <kbd>Ctrl+P</kbd>
       </button>
-      <i />
+      <i className="spacer" />
       <button onClick={keys} className="keys" title="API keys">
-        <KeyRound size={14} /> API keys
+        <KeyRound size={13} />
+        <span>API keys</span>
       </button>
       {active && (
         <button className="stop" onClick={stop}>
           Stop all
         </button>
       )}
-      {name &&
-        [PanelLeft, PanelBottom, PanelRight].map((Icon, i) => {
-          const action = commands.find((c) => c.layout === i);
-          return (
-            <button
-              className="layout"
-              title={action.label}
-              key={i}
-              onClick={action.run}
-            >
-              <Icon size={16} />
-            </button>
-          );
-        })}
+      {name && (
+        <div className="layoutGroup">
+          {[PanelLeft, PanelBottom, PanelRight].map((Icon, i) => {
+            const action = commands.find((c) => c.layout === i);
+            return (
+              <button
+                className="layout"
+                title={action.label}
+                key={i}
+                onClick={action.run}
+              >
+                <Icon size={15} />
+              </button>
+            );
+          })}
+        </div>
+      )}
       <div className="windowButtons">
         {[Minus, Square, X].map((Icon, i) => {
           const action = ["minimize", "maximize", "close"][i];
@@ -156,7 +159,7 @@ export function Title({ name, commands, palette, keys, stop, active }) {
               title={action}
               onClick={() => call("window", action)}
             >
-              <Icon size={i === 1 ? 12 : 16} />
+              <Icon size={i === 1 ? 11 : 15} />
             </button>
           );
         })}
@@ -345,17 +348,22 @@ export function Welcome({ name, open, find, newFile, chat, keys }) {
       ];
   return (
     <div className="welcome">
-      <img className="logo" src="./vcode.png" alt="" />
+      <div className="welcomeHeader">
+        <img className="logo" src="./vcode.png" alt="" />
+        <div>
+          <h1>{name || "Vcode"}</h1>
+          <p>{name ? "Workspace ready · Bring your own API key" : "Editing evolved · Bring your own API key"}</p>
+        </div>
+      </div>
       <div className="welcomeBody">
-        <h1>{name || "Vcode"}</h1>
-        <p>{name ? "Workspace" : "Bring your own API key. Start coding."}</p>
+        <small className="welcomeSection">Start</small>
         <div className="actions">
           {actions.map(([Icon, label, run, key]) => (
             <button key={label} onClick={run}>
-              <Icon size={17} />
-              {label}
+              <Icon size={16} />
+              <span>{label}</span>
               <i />
-              {key ? <kbd>{key}</kbd> : <ChevronRight size={15} />}
+              {key ? <kbd>{key}</kbd> : <ChevronRight size={14} />}
             </button>
           ))}
         </div>

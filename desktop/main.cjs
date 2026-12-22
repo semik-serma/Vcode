@@ -58,7 +58,8 @@ function open(root) {
     throw Error("Stop active tasks before changing workspace");
   stop();
   const next = new Workspace(root, storage);
-  const config = { ...defaults, ...next.list("settings")[0] };
+  const settings = next.list("settings")[0];
+  const config = { ...defaults, ...settings };
   if (config.completionConsent !== completionTarget(config))
     config.autocomplete = false;
   const index = next.index();
@@ -69,7 +70,7 @@ function open(root) {
   ws?.db.close();
   ws = next;
   engine = new Engine(ws, config, emit, approve, keys);
-  return { root: ws.root, config, ...index };
+  return { root: ws.root, config, configured: Boolean(settings), ...index };
 }
 function status() {
   return {
@@ -150,6 +151,22 @@ async function invoke(action, data) {
     else if (data === "close") win.close();
     return;
   }
+  if (action === "zoom") {
+    const current = win.webContents.getZoomLevel();
+    const next =
+      data === "in"
+        ? current + 0.5
+        : data === "out"
+          ? current - 0.5
+          : data === "reset"
+            ? 0
+            : typeof data === "number" && Number.isFinite(data)
+              ? data
+              : current;
+    const clamped = Math.max(-5, Math.min(5, Math.round(next * 2) / 2));
+    win.webContents.setZoomLevel(clamped);
+    return clamped;
+  }
   if (action === "keyStatus") {
     return typeof data === "string"
       ? keyLabel(keys.status(data))
@@ -174,6 +191,17 @@ async function invoke(action, data) {
   }
   if (action === "decision") return pending.get(data.token)?.(data.choice);
   if (action === "stop") return stop();
+  if (action === "models") {
+    if (!ws && data === "Local") throw Error("Open a workspace first");
+    probe?.abort();
+    probe = new AbortController();
+    return discover(
+      engine?.config ?? { ...defaults, localOnly: false },
+      data,
+      AbortSignal.any([probe.signal, AbortSignal.timeout(15000)]),
+      keys,
+    );
+  }
   if (!ws) throw Error("Open a workspace first");
   switch (action) {
     case "complete":
@@ -222,16 +250,6 @@ async function invoke(action, data) {
       return status();
     case "config":
       return saveConfig(data);
-    case "models": {
-      probe?.abort();
-      probe = new AbortController();
-      return discover(
-        engine.config,
-        data,
-        AbortSignal.any([probe.signal, AbortSignal.timeout(15000)]),
-        keys,
-      );
-    }
     case "run":
       return engine.start(data);
     case "merge":
@@ -421,7 +439,7 @@ app
       minWidth: 880,
       minHeight: 580,
       show: !smoke,
-      backgroundColor: "#111317",
+      backgroundColor: "#181818",
       webPreferences: {
         backgroundThrottling: !smoke,
         preload: path.join(__dirname, "preload.cjs"),
@@ -489,6 +507,7 @@ app
       const outcome =
         await win.webContents.executeJavaScript("window.smokeTest()");
       console.log(outcome);
+      await require("../test/keys.smoke.cjs")(win.webContents, keys, true);
       await require("../test/workbench.smoke.cjs")(win);
       if (outcome !== "Editor ready") throw Error("Editor failed to start");
       await terminal.close();

@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useRef } from "react";
+import React, { useState } from "react";
+import { ProviderKey } from "./provider-keys";
 const { call } = window.vcode;
 const clean = (e) =>
   e.message.replace(/^Error invoking remote method .+?: Error: /, "");
@@ -6,32 +7,16 @@ export function Connection({ config, set, save, preferred }) {
   const [provider, choose] = useState(
     preferred || config.model?.split("/")[0] || "OpenAI",
   );
-  const [status, statusSet] = useState(""),
-    [message, notify] = useState(""),
+  const [message, notify] = useState(""),
     [loading, busy] = useState(false),
     [models, list] = useState([]);
-  const key = useRef();
+
   const local = provider === "Local";
   const blocked = !local && config.localOnly;
   const prefix = provider + "/";
   const selected = config.model?.startsWith(prefix)
     ? config.model.slice(prefix.length)
     : "";
-  useEffect(() => {
-    let live = true;
-    statusSet("");
-    notify("");
-    list([]);
-    if (!local)
-      call("keyStatus", provider)
-        .then((v) => {
-          if (live) statusSet(v);
-        })
-        .catch((e) => notify(clean(e)));
-    return () => {
-      live = false;
-    };
-  }, [provider]);
   function select(id) {
     id = id.trim();
 
@@ -42,24 +27,6 @@ export function Connection({ config, set, save, preferred }) {
     busy(true);
     notify("");
     try {
-      if (!local) {
-        const typed = key.current.value.trim();
-        if (action === "remove" || typed) {
-          statusSet(
-            await call("storeKey", {
-              provider,
-              key: action === "remove" ? null : typed,
-            }),
-          );
-          key.current.value = "";
-        } else if (status === "Missing")
-          throw Error("Enter a " + provider + " API key first.");
-        if (action === "remove") {
-          list([]);
-          notify("Saved key removed. Environment keys remain available.");
-          return;
-        }
-      }
       if (action === "save") {
         if (!selected || /\s/.test(selected))
           throw Error("Enter a model ID or choose one from the list.");
@@ -100,7 +67,7 @@ export function Connection({ config, set, save, preferred }) {
             key={p}
             disabled={loading}
             className={p === provider ? "chosen" : ""}
-            onClick={() => choose(p)}
+            onClick={() => { choose(p); list([]); notify(""); }}
           >
             {p}
           </button>
@@ -115,37 +82,28 @@ export function Connection({ config, set, save, preferred }) {
           />
         </label>
       ) : (
-        <>
-          <label>
-            {provider} API key <small>{status}</small>
-            <input
-              key={provider}
-              ref={key}
-              type="password"
-              autoComplete="off"
-              placeholder={
-                status === "Saved"
-                  ? "••••••••  Replace saved key"
-                  : "Paste API key"
-              }
-            />
-          </label>
-          <small>
-            Keys are encrypted on this device and shared across workspaces.{" "}
-            {provider === "OpenAI" && "Use an OpenAI developer key."}
-          </small>
-          {status === "Saved" && (
-            <button disabled={loading} onClick={() => act("remove")}>
-              Remove saved key
-            </button>
-          )}
-        </>
+        <ProviderKey key={provider} provider={provider} blocked={blocked}
+          model={config.model}
+          onSelect={async (model) => {
+            const next = { ...config, model };
+            if (await save(false, next) === false) return;
+            set(next);
+            notify("Default model saved.");
+          }} />
       )}
       <label>
         <input
           type="checkbox"
           checked={config.localOnly}
-          onChange={(e) => set({ ...config, localOnly: e.target.checked })}
+          disabled={loading}
+          onChange={async (e) => {
+            const next = { ...config, localOnly: e.target.checked };
+            busy(true);
+            try {
+              if (await save(false, next) !== false) set(next);
+            } catch (err) { notify(clean(err)); }
+            finally { busy(false); }
+          }}
         />
         Local Only
       </label>
@@ -156,13 +114,9 @@ export function Connection({ config, set, save, preferred }) {
         </p>
       )}
       <div className="row">
-        <button disabled={loading || blocked} onClick={() => act("list")}>
-          {loading
-            ? "Working…"
-            : local
-              ? "List models"
-              : "Save key & list models"}
-        </button>
+        {local && <button disabled={loading} onClick={() => act("list")}>
+          {loading ? "Working…" : "List models"}
+        </button>}
         <button
           disabled={loading || blocked || !selected}
           onClick={() => act("test")}
@@ -195,7 +149,7 @@ export function Connection({ config, set, save, preferred }) {
         </label>
       )}
       <label>
-        Model ID
+        Manual model ID
         <input
           autoComplete="off"
           value={selected}

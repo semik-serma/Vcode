@@ -89,6 +89,25 @@ module.exports = async function workbench(win) {
   );
   await capture("workspace");
   await run("toggleTerminal()");
+  await run(
+    "window.dispatchEvent(new KeyboardEvent('keydown',{key:'=',code:'Equal',ctrlKey:true,bubbles:true,cancelable:true}))",
+  );
+  await until("s.zoom===0.5 && document.querySelector('.bar')?.textContent.includes('110%')");
+  await run(
+    "window.dispatchEvent(new KeyboardEvent('keydown',{key:'+',code:'Equal',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true}))",
+  );
+  await until("s.zoom===1");
+  await run(
+    "window.dispatchEvent(new KeyboardEvent('keydown',{key:'-',code:'Minus',ctrlKey:true,bubbles:true,cancelable:true}))",
+  );
+  await until("s.zoom===0.5");
+  await run(
+    "window.dispatchEvent(new KeyboardEvent('keydown',{key:'0',code:'Digit0',ctrlKey:true,bubbles:true,cancelable:true}))",
+  );
+  await until("s.zoom===0");
+  console.log(
+    "Zoom in/out/reset shortcuts passed",
+  );
   console.log(
     "File management, editing, undo across tabs, split, resize, collapse and terminal panes passed",
   );

@@ -78,19 +78,24 @@ function Mark({ name }) {
           : FileCode2;
   return (
     <G
-      size={15}
+      size={14}
       style={{
         color:
           {
-            image: "#bd9aff",
-            pdf: "#ff8c90",
-            txt: "#aac7de",
-            md: "#72bfff",
-            js: "#f6cc76",
-            json: "#fac979",
-            css: "#99a7ff",
-            jsx: "#6de3df",
-          }[type] || "#78baff",
+            image: "#A074C4",
+            pdf: "#F14C4C",
+            txt: "#CCCCCC",
+            md: "#519ABA",
+            js: "#CBCB41",
+            mjs: "#CBCB41",
+            cjs: "#CBCB41",
+            ts: "#519ABA",
+            tsx: "#519ABA",
+            json: "#CBCB41",
+            css: "#569CD6",
+            html: "#E37933",
+            jsx: "#519ABA",
+          }[type] || "#868686",
       }}
     />
   );
@@ -133,23 +138,31 @@ const Tree = React.memo(function Tree({ files, folders, filter, selected }) {
     <div
       className="scroll"
       onScroll={(event) =>
-        scroll(Math.floor(event.currentTarget.scrollTop / 27))
+        scroll(Math.floor(event.currentTarget.scrollTop / 22))
       }
     >
       <div className="dir">
-        {projectName()}
+        <ChevronRight size={12} style={{ transform: "rotate(90deg)" }} />
+        <span>{projectName()}</span>
         <i />
-        {files.length}
+        <small>{files.length}</small>
       </div>
-      <div style={{ height: rows.length * 27, paddingTop: first * 27 }}>
+      <div style={{ height: rows.length * 22, paddingTop: first * 22 }}>
         {rows
           .slice(first, first + 100)
           .map(({ name, label, dir, level, expanded }) => (
             <button
               key={name}
               title={name}
-              style={{ paddingLeft: 10 + level * 14 }}
-              className={"file " + (selected === name ? "active" : "")}
+              style={{
+                paddingLeft: 8 + level * 14 + (dir ? 0 : 14),
+                "--indent-level": level,
+              }}
+              className={
+                "file " +
+                (selected === name ? "active " : "") +
+                (dir ? "folder" : "")
+              }
               aria-expanded={dir ? expanded : undefined}
               onContextMenu={(event) => resourceMenu(event, name, dir)}
               onClick={() => {
@@ -163,9 +176,10 @@ const Tree = React.memo(function Tree({ files, folders, filter, selected }) {
                 <>
                   <ChevronRight
                     size={12}
+                    className="twistie"
                     style={{ transform: expanded ? "rotate(90deg)" : "" }}
                   />
-                  <Folder size={15} />
+                  <Folder size={14} className="folderIcon" />
                 </>
               ) : (
                 <Mark name={name} />
@@ -307,9 +321,17 @@ const empty = () => ({
   models: [],
   error: "",
   showChat: true,
+  zoom: Number(localStorage.getItem("vcode.zoom")) || 0,
 });
 let s = empty();
 const render = () => root.render(<App />);
+async function changeZoom(action) {
+  const level = await window.vcode.call("zoom", action);
+  if (typeof level !== "number") return;
+  localStorage.setItem("vcode.zoom", String(level));
+  update({ zoom: level });
+}
+const zoomPercent = (level = s.zoom) => Math.round(1.2 ** level * 100) + "%";
 function update(patch) {
   Object.assign(s, patch);
   render();
@@ -333,6 +355,7 @@ async function refresh() {
   if (current === s) update({ status, ...files });
 }
 function show(panel) {
+  if (panel === "API keys" && s.root) panel = "Models & usage";
   update({ panel });
 }
 async function open() {
@@ -348,6 +371,7 @@ async function open() {
     return;
   const project = await call("open");
   if (!project) return;
+  const setupModel = !s.root && s.setupModel;
   for (const doc of s.docs) closeModel(doc);
   s = {
     ...empty(),
@@ -359,6 +383,13 @@ async function open() {
   update({ ...prefs, restoring: true });
   git();
   update({ status: await call("status") });
+  if (setupModel && !project.configured && !s.config.model && !s.config.autocomplete) {
+    try {
+      update({ config: await call("config", {
+        ...s.config, model: setupModel, localOnly: false,
+      }) });
+    } catch (err) { fail(err); }
+  }
   for (const name of tabs.filter((name) => s.files.includes(name)).slice(-20)) {
     try {
       await edit(name);
@@ -602,7 +633,7 @@ function Icon({ icon: Glyph, label, onClick, active }) {
       className={"icon " + (active ? "active" : "")}
       onClick={onClick}
     >
-      <Glyph size={17} />
+      <Glyph size={16} />
     </button>
   );
 }
@@ -933,16 +964,16 @@ function Chat() {
           }
         />
       </header>
-      <div className="messages scroll" ref={ref}>
+        <div className="messages scroll" ref={ref}>
         {!s.messages.length && !active && (
           <div className="intro">
-            <Sparkles className="spark" size={26} />
-            <h2>{s.simple ? "Simple chat" : "What are we building?"}</h2>
+            <Sparkles className="spark" size={24} />
+            <h2>{s.simple ? "Simple chat" : "Ask Vcode"}</h2>
             <p>
               {s.simple
                 ? "Ask a question without sharing project files."
                 : s.config.strict
-                  ? "Choose a task and attach the files you want to share."
+                  ? "Attach files or select code to start a grounded conversation."
                   : "Automatic context can discover relevant project files."}
             </p>
             {!s.simple &&
@@ -963,17 +994,17 @@ function Chat() {
                   }}
                 >
                   {React.createElement([FileText, Layers, Bug][i], {
-                    size: 15,
+                    size: 14,
                   })}
                   {label}
                   <i />
-                  <ArrowUpRight size={14} />
+                  <ArrowUpRight size={13} />
                 </button>
               ))}
           </div>
         )}
         {s.messages.map((m, i) => (
-          <article key={i}>
+          <article key={i} className={m.role === "user" ? "msg-user" : "msg-ai"}>
             <small>{m.role === "user" ? "YOU" : m.mode.toUpperCase()}</small>
             <References text={m.content} />
             {m.role === "assistant" && m.mode !== "Agent" && (
@@ -1145,6 +1176,11 @@ function split() {
   layout({ split: other });
 }
 function commands() {
+  const zoomActions = [
+    { group: "View", label: "Zoom in", shortcut: "Ctrl +", run: () => changeZoom("in") },
+    { group: "View", label: "Zoom out", shortcut: "Ctrl -", run: () => changeZoom("out") },
+    { group: "View", label: "Reset zoom", shortcut: "Ctrl 0", run: () => changeZoom("reset") },
+  ];
   const actions = [
     { group: "File", label: "Open folder", shortcut: "Ctrl O", run: open },
     { group: "File", label: "API keys", run: () => show("API keys") },
@@ -1154,6 +1190,7 @@ function commands() {
       shortcut: "Ctrl Shift P",
       run: () => update({ palette: "commands" }),
     },
+    ...zoomActions,
   ];
   if (!s.root) return actions;
   return [
@@ -1349,10 +1386,12 @@ function Tabs() {
         >
           <button title={d.name} onClick={() => edit(d.name)}>
             <Mark name={d.name} />
-            {d.name.split("/").pop()}
-            {d.dirty ? " •" : ""}
+            <span>{d.name.split("/").pop()}</span>
+            {d.dirty ? <span className="dirtyDot" aria-label="Unsaved" /> : null}
           </button>
-          <Icon icon={X} label="Close file" onClick={() => closeDoc(d)} />
+          <span className="tabClose">
+            <Icon icon={X} label="Close file" onClick={() => closeDoc(d)} />
+          </span>
         </div>
       ))}
     </header>
@@ -1360,6 +1399,7 @@ function Tabs() {
 }
 function App() {
   useEffect(() => {
+    if (s.zoom) call("zoom", s.zoom).then((level) => update({ zoom: level }));
     const resize = () => render();
     const warn = (e) => {
       if (s.docs.some((doc) => doc.dirty)) {
@@ -1368,6 +1408,38 @@ function App() {
       }
     };
     const key = (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        if (
+          e.key === "+" ||
+          e.key === "=" ||
+          e.code === "Equal" ||
+          e.code === "NumpadAdd"
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          changeZoom("in");
+          return;
+        }
+        if (
+          e.key === "-" ||
+          e.code === "Minus" ||
+          e.code === "NumpadSubtract"
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          changeZoom("out");
+          return;
+        }
+        if (
+          (e.key === "0" || e.code === "Digit0" || e.code === "Numpad0") &&
+          !e.shiftKey
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          changeZoom("reset");
+          return;
+        }
+      }
       if (e.key === "Escape") {
         if (s.menu) update({ menu: null });
         else if (s.input) update({ input: null });
@@ -1600,12 +1672,15 @@ function App() {
       <footer className="bar">
         {s.root ? (
           <>
-            <button onClick={() => sidebar("Source Control")}>
-              <GitBranch size={13} />
+            <button
+              className="statusBranch"
+              onClick={() => sidebar("Source Control")}
+            >
+              <GitBranch size={12} />
               {s.git?.branch || projectName()}
             </button>
             <button onClick={toggleTerminal}>
-              <TerminalSquare size={14} />
+              <TerminalSquare size={12} />
               Terminal
             </button>
             <button onClick={() => show("Permissions")}>
@@ -1645,6 +1720,14 @@ function App() {
         ) : (
           <span>Local Only by default</span>
         )}
+        {s.zoom !== 0 && (
+          <button
+            title="Reset zoom (Ctrl+0)"
+            onClick={() => changeZoom("reset")}
+          >
+            {zoomPercent()}
+          </button>
+        )}
       </footer>
       {s.panel === "API keys" ? (
         <Panel title="API keys">
@@ -1652,15 +1735,16 @@ function App() {
             initialProvider={
               s.preferredProvider || s.config?.model.split("/")[0]
             }
+            model={s.setupModel}
+            onSelect={(setupModel) => update({ setupModel })}
             onChange={(preferredProvider) =>
-              update({ models: [], preferredProvider })
+              update({ models: [], preferredProvider, setupModel: undefined })
             }
           />
           <p>
-            {!s.root && "Open a project folder. "}
-            {s.config?.localOnly !== false
-              ? "Turn off Local Only in Models & usage and select a cloud model."
-              : "Choose a model in Models & usage."}
+            {s.setupModel ? "Selected " + s.setupModel + ". " : ""}
+            Choosing a cloud model enables cloud access for the next unconfigured folder.
+            Existing model choices are preserved.
           </p>
           <footer>
             <i />
@@ -1771,7 +1855,10 @@ function Tools() {
       {label}
     </label>
   );
-  async function apply(close = true) {
+  async function apply(close = true, next = config) {
+    return persist(next, close);
+  }
+  async function persist(config, close) {
     const model = config.models.Complete || config.model;
     let acceptInline = false;
     if (
@@ -1926,9 +2013,6 @@ function Tools() {
       )}
       {s.panel === "Models & usage" && (
         <>
-          {s.preferredProvider && (
-            <p>Choose {s.preferredProvider} below to use your saved key.</p>
-          )}
           <Connection
             preferred={s.preferredProvider}
             config={config}
