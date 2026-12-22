@@ -1,25 +1,32 @@
 const {
+  safeStorage,
+  shell,
   app,
   BrowserWindow,
   ipcMain,
   dialog,
   session,
-  safeStorage,
 } = require("electron");
-const { ProviderKeys } = require("./keys.cjs");
 const path = require("node:path");
 const fs = require("node:fs");
 const { randomUUID } = require("node:crypto");
 const { Workspace, hash } = require("./workspace.cjs");
 const { defaults, discover, endpoint } = require("./provider.cjs");
 const { Engine } = require("./engine.cjs");
+const { complete, completionTarget } = require("./completion.cjs");
 const smoke = process.argv.includes("--smoke");
+const { ProviderKeys } = require("./keys.cjs");
 if (smoke) {
-  const cache = fs.mkdtempSync(path.join(app.getPath("temp"), "vcode-cache-"));
-  app.setPath("sessionData", cache);
-  app.once("quit", () => fs.rmSync(cache, { recursive: true, force: true, maxRetries: 3 }));
+  process.on("uncaughtException", (error) => {
+    console.error(error);
+    process.exit(1);
+  });
 }
-let win, ws, engine, storage, probe, keys;
+let win, ws, engine, storage, probe, keys, search;
+
+const terminal = require("./terminal.cjs").createTerminal((event) => {
+  if (win && !win.isDestroyed()) win.webContents.send("terminal", event);
+});
 const pending = new Map();
 const emit = (event) => {
   if (!win.isDestroyed()) win.webContents.send("activity", event);
@@ -52,13 +59,17 @@ function open(root) {
   stop();
   const next = new Workspace(root, storage);
   const config = { ...defaults, ...next.list("settings")[0] };
-  const files = next.files();
+  if (config.completionConsent !== completionTarget(config))
+    config.autocomplete = false;
+  const index = next.index();
+  search?.abort();
   viewer?.close();
   viewer = null;
+  terminal.close();
   ws?.db.close();
   ws = next;
   engine = new Engine(ws, config, emit, approve, keys);
-  return { root: ws.root, config, files };
+  return { root: ws.root, config, ...index };
 }
 function status() {
   return {
@@ -78,7 +89,28 @@ function status() {
 function saveConfig(input) {
   if (engine.runs.size)
     throw Error("Stop active tasks before changing settings");
-  const next = { ...defaults, ...input, id: "config" };
+  const next = { ...defaults, id: "config" };
+  for (const key of Object.keys(defaults))
+    if (Object.hasOwn(input, key)) next[key] = input[key];
+  if (next.autocomplete) {
+    if (!next.models.Complete && !next.model)
+      throw Error("Choose an autocomplete model first");
+    if (
+      !input.acceptInline &&
+      engine.config.completionConsent !== completionTarget(next)
+    )
+      throw Error("Confirm inline completion sharing for this model first");
+    next.completionConsent = completionTarget(next);
+  }
+  if (
+    next.fontSize < 10 ||
+    next.fontSize > 32 ||
+    next.delay > 10000 ||
+    next.length > 4096
+  )
+    throw Error(
+      "Use 10–32 px font, at most 10 seconds delay and up to 4096 completion tokens",
+    );
   endpoint(next, "Local");
   for (const [key, value] of Object.entries(defaults)) {
     if (
@@ -107,17 +139,32 @@ function saveConfig(input) {
   engine.config = ws.put("settings", next);
   return next;
 }
+function keyLabel(state) {
+  return state.saved ? "Saved" : state.environment ? "Environment" : "Missing";
+}
 async function invoke(action, data) {
-  if (action === "keyStatus") return keys.status(data.provider);
-  if (action === "saveKey" || action === "removeKey") {
+  if (action === "window") {
+    if (data === "minimize") win.minimize();
+    else if (data === "maximize")
+      win.isMaximized() ? win.unmaximize() : win.maximize();
+    else if (data === "close") win.close();
+    return;
+  }
+  if (action === "keyStatus") {
+    return typeof data === "string"
+      ? keyLabel(keys.status(data))
+      : keys.status(data.provider);
+  }
+  if (["saveKey", "removeKey", "storeKey"].includes(action)) {
     if (engine?.runs.size)
       throw Error("Stop active tasks before changing API keys");
-    const status =
-      action === "saveKey"
-        ? keys.save(data.provider, data.key)
-        : keys.remove(data.provider);
+    const remove =
+      action === "removeKey" || (action === "storeKey" && data.key === null);
+    const state = remove
+      ? keys.remove(data.provider)
+      : keys.save(data.provider, data.key);
     stop();
-    return status;
+    return action === "storeKey" ? keyLabel(state) : state;
   }
   if (action === "open") {
     const choice = await dialog.showOpenDialog(win, {
@@ -129,8 +176,42 @@ async function invoke(action, data) {
   if (action === "stop") return stop();
   if (!ws) throw Error("Open a workspace first");
   switch (action) {
+    case "complete":
+      try {
+        return await complete(engine, data);
+      } catch (error) {
+        if (error.name === "AbortError") return "";
+        throw error;
+      }
+    case "usage":
+      return ws.list("usage");
+    case "terminal":
+      return terminal.handle(data.action, data.value, ws.root, data.id);
+    case "index":
+      return ws.index();
+    case "mkdir":
+      return ws.createFolder(data);
+    case "rename":
+      return ws.rename(data.name, data.destination);
+    case "trash": {
+      const target = ws.resolve(data);
+      if (fs.statSync(target).isDirectory() && fs.readdirSync(target).length)
+        throw Error("Only empty folders can be removed");
+      return shell.trashItem(target);
+    }
+    case "search": {
+      search?.abort();
+      search = new AbortController();
+      return ws.search(data, search.signal);
+    }
+    case "git":
+      return require("./git.cjs").status(ws);
+    case "document":
+      return ws.openDocument(data);
     case "files":
       return ws.files();
+    case "previewBytes":
+      return ws.previewBytes(data);
     case "read":
       return ws.read(data);
     case "save":
@@ -320,6 +401,7 @@ app
         ? ":memory:"
         : path.join(app.getPath("userData"), "provider-keys.sqlite"),
       safeStorage,
+      smoke ? undefined : path.join(app.getPath("userData"), "credentials"),
     );
     app.once("will-quit", () => keys.db.close());
     storage = smoke
@@ -329,13 +411,19 @@ app
       cb(false),
     );
     win = new BrowserWindow({
+      frame: process.platform === "darwin",
+      icon: path.join(
+        __dirname,
+        process.platform === "win32" ? "vcode.ico" : "../public/vcode.png",
+      ),
       width: 1480,
       height: 920,
-      minWidth: 1050,
-      minHeight: 680,
+      minWidth: 880,
+      minHeight: 580,
       show: !smoke,
       backgroundColor: "#111317",
       webPreferences: {
+        backgroundThrottling: !smoke,
         preload: path.join(__dirname, "preload.cjs"),
         sandbox: true,
         contextIsolation: true,
@@ -343,9 +431,22 @@ app
       },
     });
     win.setMenu(null);
+    if (!smoke)
+      win.webContents.on("will-prevent-unload", (event) => {
+        const choice = dialog.showMessageBoxSync(win, {
+          type: "warning",
+          buttons: ["Keep editing", "Discard changes"],
+          message: "Close Vcode and discard unsaved changes?",
+          cancelId: 0,
+        });
+        if (choice === 1) event.preventDefault();
+      });
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     win.webContents.on("will-navigate", (event) => event.preventDefault());
-    win.on("closed", stop);
+    win.on("closed", () => {
+      terminal.close();
+      stop();
+    });
     ipcMain.handle("vcode", (event, action, data) => {
       if (
         event.sender !== win.webContents ||
@@ -354,16 +455,21 @@ app
         throw Error("Untrusted caller");
       if (smoke && action === "open") {
         const fixture = fs.mkdtempSync(
-          path.join(app.getPath("temp"), "vcode-smoke-"),
-        );
-        app.once("quit", () =>
-          fs.rmSync(fixture, { recursive: true, force: true }),
+          path.join(app.getPath("userData"), "vcode-smoke-"),
         );
         for (const name of ["README.md", ".vcodeignore"])
           fs.copyFileSync(
             path.join(app.getAppPath(), name),
             path.join(fixture, name),
           );
+        fs.copyFileSync(
+          path.join(app.getAppPath(), "public", "vcode.png"),
+          path.join(fixture, "icon.png"),
+        );
+        fs.writeFileSync(
+          path.join(fixture, "sample.pdf"),
+          require("../test/sample-pdf.cjs")(),
+        );
         return open(fixture);
       }
       return invoke(action, data);
@@ -372,17 +478,31 @@ app
       win.webContents.on("console-message", (_, details) =>
         console.log(details.message),
       );
-    await win.loadFile(path.join(__dirname, "../dist/index.html"));
+    const started = performance.now();
+    await win.loadFile(
+      path.join(__dirname, "../dist/index.html"),
+      smoke ? { query: { smoke: "1" } } : {},
+    );
     if (smoke) {
+      console.log("Renderer load ms", Math.round(performance.now() - started));
       await require("../test/keys.smoke.cjs")(win.webContents, keys);
       const outcome =
         await win.webContents.executeJavaScript("window.smokeTest()");
       console.log(outcome);
-      app.exit(outcome === "Editor ready" ? 0 : 1);
+      await require("../test/workbench.smoke.cjs")(win);
+      if (outcome !== "Editor ready") throw Error("Editor failed to start");
+      await terminal.close();
+      console.log("Terminal cleanup complete");
+      win.close();
     }
   })
-  .catch((error) => {
+  .catch(async (error) => {
     console.error(error);
+    await terminal.close();
     app.exit(1);
   });
-app.on("window-all-closed", () => app.quit());
+app.on("window-all-closed", async () => {
+  await terminal.close();
+  if (smoke) console.log("All windows closed");
+  app.quit();
+});

@@ -7,6 +7,13 @@ const hash = (value) =>
   value === null ? null : createHash("sha256").update(value).digest("hex");
 const blocked =
   /^(?:\.git|\.svn|node_modules|\.vscode|\.idea|dist|build|coverage|\.next|\.vcodeignore|\.env.*|\.npmrc|\.netrc|\.ssh|\.aws|\.codex|\.github|id_rsa.*|id_ed25519.*|.*(?:secret|credential).*|.*\.(?:pem|key|pfx|sqlite|db|exe|dll|lnk))$/i;
+function textEncoding(name, bytes) {
+  if (/\.txt$/i.test(name) && bytes.length >= 2) {
+    if (bytes.readUInt16BE() === 0xfffe) return "utf-16le";
+    if (bytes.readUInt16BE() === 0xfeff) return "utf-16be";
+  }
+  return "utf-8";
+}
 function checkPart(name) {
   if (
     !name ||
@@ -83,7 +90,7 @@ class Workspace {
     }
     return current;
   }
-  files() {
+  files(folders) {
     const rules = this.rules(),
       result = [];
     const walk = (folder, prefix) => {
@@ -96,12 +103,88 @@ class Workspace {
         } catch {
           continue;
         }
-        if (entry.isDirectory()) walk(file, name + "/");
-        else if (entry.isFile()) result.push(name);
+        if (entry.isDirectory()) {
+          folders?.push(name);
+          walk(file, name + "/");
+        } else if (entry.isFile()) result.push(name);
       }
     };
     walk(this.root, "");
     return result.sort();
+  }
+  index() {
+    const folders = [];
+    return { files: this.files(folders), folders };
+  }
+  createFolder(name) {
+    const target = this.resolve(name);
+    if (this.rules().ignores(name + "/")) throw Error("Ignored path");
+    fs.mkdirSync(target);
+  }
+  rename(name, destination) {
+    const source = this.resolve(name);
+    const target = this.resolve(destination);
+    if (fs.existsSync(target)) throw Error("Destination already exists");
+    if (
+      fs.statSync(source).isDirectory() &&
+      this.rules().ignores(destination + "/")
+    )
+      throw Error("Ignored path");
+    fs.renameSync(source, target);
+  }
+  async search(query, signal) {
+    if (typeof query !== "string" || query.length > 200 || !query.trim())
+      throw Error("Enter 1–200 characters");
+    const matches = [];
+    let scanned = 0;
+    for (const name of this.files()) {
+      if (scanned++ % 20 === 0)
+        await new Promise((resolve) => setImmediate(resolve));
+      signal.throwIfAborted();
+      if (/\.(png|jpe?g|gif|pdf|bmp|webp|avif)$/i.test(name)) continue;
+      let content;
+      try {
+        content = this.read(name);
+      } catch {
+        continue;
+      }
+      if (!content) continue;
+      const lines = content.split("\n");
+      for (const [index, line] of lines.entries()) {
+        const column = line.indexOf(query);
+        if (column < 0) continue;
+        matches.push({
+          name,
+          line: index + 1,
+          column: column + 1,
+          text: line.slice(Math.max(column - 45, 0), column + 100),
+        });
+        if (matches.length === 250) return matches;
+      }
+    }
+    return matches;
+  }
+  previewBytes(name) {
+    if (!/\.(pdf|png|jpe?g|gif|webp|bmp|avif)$/i.test(name))
+      throw Error("Unsupported preview format");
+    const file = this.resolve(name);
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size > 32 * 1024 * 1024)
+      throw Error("Preview supports files up to 32 MiB");
+    return fs.readFileSync(file);
+  }
+  openDocument(name) {
+    const file = this.resolve(name);
+    const info = fs.statSync(file, { throwIfNoEntry: false });
+    if (!info) return { text: null, encoding: "UTF-8", readOnly: false };
+    if (!info.isFile() || info.size > 8 * 1024 * 1024)
+      throw Error("Text preview supports files up to 8 MiB");
+    const bytes = fs.readFileSync(file);
+    return {
+      text: this.decode(name, bytes),
+      encoding: textEncoding(name, bytes).toUpperCase(),
+      readOnly: bytes.length > 1024 * 1024,
+    };
   }
   read(name) {
     const file = this.resolve(name);
@@ -109,11 +192,17 @@ class Workspace {
     if (!stat) return null;
     if (!stat.isFile() || stat.size > 1024 * 1024)
       throw Error("Expected a text file up to 1 MiB");
-    const bytes = fs.readFileSync(file);
-    if (bytes.includes(0)) throw Error("Binary files excluded");
-    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-      bytes,
-    );
+    return this.decode(name, fs.readFileSync(file));
+  }
+  decode(name, bytes) {
+    const encoding = textEncoding(name, bytes);
+    const value = new TextDecoder(encoding, {
+      fatal: true,
+      ignoreBOM: true,
+    }).decode(bytes);
+    if (value.includes("\0"))
+      throw Error("Unsupported binary format. Open a text file, PDF or image.");
+    return value;
   }
   change(name, before, after, meta) {
     if (
@@ -129,6 +218,18 @@ class Workspace {
       );
     if (before === after) return;
     const file = this.resolve(name);
+    let payload = after;
+    if (after !== null && before !== null && /\.txt$/i.test(name)) {
+      const encoding = textEncoding(name, fs.readFileSync(file));
+      if (encoding !== "utf-8") {
+        if (!after.startsWith("\ufeff"))
+          throw Error("Preserve the UTF-16 byte order mark");
+        payload = Buffer.from(after, "utf16le");
+        if (encoding === "utf-16be") payload.swap16();
+        if (payload.length > 1024 * 1024)
+          throw Error("Encoded text exceeds 1 MiB");
+      }
+    }
     const record = this.put("history", {
       ...meta,
       time: Date.now(),
@@ -142,7 +243,7 @@ class Workspace {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       const temp = path.join(path.dirname(file), ".vcode-" + randomUUID());
       try {
-        fs.writeFileSync(temp, after, {
+        fs.writeFileSync(temp, payload, {
           flag: "wx",
           mode: before === null ? 0o600 : fs.statSync(file).mode,
         });

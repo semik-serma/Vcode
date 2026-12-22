@@ -455,6 +455,74 @@ progress {
   z-index: 20;
   overflow-wrap: anywhere;
 }
+
+kbd {
+  font:
+    11px "Segoe UI",
+    sans-serif;
+  padding: 2px 6px;
+  border: 1px solid #ffffff20;
+  border-radius: 5px;
+  color: #aeb7cd;
+  background: #ffffff08;
+}
+.reader {
+  justify-content: center;
+  background: #181c29;
+  letter-spacing: 0;
+}
+.reader button {
+  padding: 5px 8px;
+}
+.paper {
+  padding: 20px 0;
+  text-align: center;
+  background: #0c0e16;
+}
+.paper canvas,
+.paper img {
+  display: block;
+  margin: auto;
+  box-shadow: 0 4px 22px #0006;
+}
+.connect {
+  padding: 0 0 18px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 14px;
+}
+.connect h2 {
+  margin: 0 0 15px;
+}
+.providers {
+  display: flex;
+  gap: 5px;
+  margin-bottom: 16px;
+}
+.providers button {
+  flex: 1;
+}
+.connect label {
+  font-weight: 500;
+  margin: 14px 0;
+}
+.connect input,
+.connect select {
+  min-width: 0;
+  max-width: 100%;
+}
+.connect select {
+  flex: 1;
+}
+.connect small {
+  overflow-wrap: anywhere;
+}
+.connect .hint {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #afa0ff14;
+  color: #d4cbff;
+  line-height: 1.55;
+}
 .provider-key {
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -464,4 +532,536 @@ progress {
 }
 .provider-key [role="status"] {
   color: var(--accent);
+}
+
+/* Workbench surfaces and focus states */
+main {
+  --canvas: #111217;
+  --rail: #101116;
+  --surface: #16171f;
+  --raised: #1e202b;
+  --line: #2a2c37;
+  --muted: #9da2b7;
+  --accent: #b6a3ff;
+  --hover: #242735;
+  --selected: #302b47;
+  background: var(--canvas);
+  color: #e1e3ed;
+}
+main[data-theme="Graphite"] {
+  --canvas: #1e1e1e;
+  --rail: #17191b;
+  --surface: #202225;
+  --raised: #292b2f;
+  --line: #34373d;
+  --accent: #95c1ed;
+  --hover: #303337;
+  --selected: #263c50;
+}
+main button,
+main input,
+main select,
+main textarea {
+  border-color: var(--line);
+  border-radius: 5px;
+  background: var(--raised);
+}
+main button {
+  transition:
+    background 0.12s ease,
+    color 0.12s ease;
+}
+main button:hover,
+main .file:hover,
+main .icon:hover {
+  background: var(--hover);
+  color: white;
+}
+main button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+main button.primary {
+  background: var(--accent);
+  color: #1d1730;
+}
+main .icon,
+main .file,
+.top button,
+.sessions button,
+.tabs button,
+.bar button,
+.dock button,
+.model,
+.popup button,
+.palette button,
+.hit,
+main .filter input {
+  background: transparent;
+  border: 0;
+}
+main .bar,
+main .top,
+main nav {
+  background: var(--rail);
+}
+.top {
+  height: 42px;
+  gap: 5px;
+  padding: 0 0 0 13px;
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.top button,
+.menubar,
+.popup,
+.windowButtons {
+  -webkit-app-region: no-drag;
+}
+.top strong {
+  font-size: 14px;
+  letter-spacing: -0.3px;
+  margin: 0 12px 0 3px;
+}
+.top .logo,
+.welcome .logo {
+  background: none;
+}
+.top .logo {
+  width: 23px;
+  height: 23px;
+}
+.top button {
+  color: #bec1d1;
+  padding: 6px 8px;
+  white-space: nowrap;
+}
+.menubar,
+.windowButtons,
+.sessions,
+.sessions > div {
+  display: flex;
+  align-items: center;
+}
+.windowButtons {
+  margin-left: 8px;
+}
+.windowButtons button {
+  width: 44px;
+  height: 41px;
+  border-radius: 0;
+}
+.windowButtons .close:hover {
+  background: #bc4050;
+}
+.top .commandSearch {
+  width: min(32vw, 490px);
+  font-weight: 400;
+  justify-content: start;
+  padding: 4px 8px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.top .keys {
+  color: var(--accent);
+}
+.top .stop {
+  color: #ffa2ad;
+}
+main nav {
+  padding: 9px 0;
+  gap: 2px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  width: 46px;
+  flex: none;
+}
+main nav .icon {
+  height: 37px;
+  border-radius: 0;
+  color: #898ea4;
+}
+main nav .icon.active {
+  background: var(--selected);
+  color: var(--accent);
+  box-shadow: inset 2px 0 var(--accent);
+}
+nav .icon:nth-last-child(2) {
+  margin-top: auto;
+}
+aside,
+.chat,
+.panel {
+  background: var(--surface);
+}
+aside {
+  width: var(--left);
+  flex: none;
+  border: 0;
+}
+.chat {
+  width: var(--right);
+  flex: none;
+  border: 0;
+}
+aside header,
+.chat header {
+  font-size: 11px;
+  height: 39px;
+  color: #c6c9d9;
+  padding: 0 11px;
+  gap: 5px;
+}
+.chat header select {
+  font-size: 11px;
+  letter-spacing: 0;
+  padding: 4px;
+  font-weight: 400;
+}
+.filter {
+  border: 1px solid var(--line);
+  margin: 10px 12px 5px;
+  padding: 0 8px;
+  border-radius: 5px;
+}
+.dir,
+.caption {
+  display: flex;
+  padding: 11px 14px;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 12px;
+}
+.file {
+  height: 27px;
+  padding-block: 3px;
+  gap: 7px;
+  font-size: 12.5px;
+  white-space: nowrap;
+  color: #c9cbda;
+}
+.file span,
+.crumb span,
+.bar button,
+.bar span,
+.modelStatus,
+.model {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.file.active,
+.tabs .active,
+.sessions .chosen,
+.providers .chosen,
+.palette .selected {
+  color: #e2dcff;
+  background: var(--selected);
+}
+.hit {
+  display: block;
+  text-align: left;
+  width: 100%;
+  border-radius: 0;
+  font:
+    12px Consolas,
+    monospace;
+  padding: 10px;
+}
+.hit small {
+  display: block;
+  font: 12px Segoe UI;
+  color: var(--accent);
+  margin-bottom: 5px;
+}
+.tabs {
+  background: var(--rail);
+  height: 39px;
+  scrollbar-width: thin;
+}
+.tabs .active,
+.tabs .active button {
+  background: var(--canvas);
+  color: #edeaff;
+}
+.tabs button {
+  padding: 7px;
+}
+.crumb {
+  height: 32px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.panes,
+.pane {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.pane {
+  flex-direction: column;
+}
+.pane + .pane {
+  border-left: 1px solid var(--line);
+}
+.sash {
+  position: relative;
+  z-index: 3;
+  background: var(--line);
+  touch-action: none;
+  flex: none;
+}
+.sash.x {
+  width: 1px;
+  cursor: col-resize;
+}
+.sash.y {
+  height: 1px;
+  cursor: row-resize;
+}
+.sash:before {
+  content: "";
+  position: absolute;
+  inset: 0 -3px;
+}
+.sash.y:before {
+  inset: -3px 0;
+}
+.sash:hover:before,
+.sash:active:before {
+  background: var(--accent);
+  opacity: 0.55;
+}
+.bar {
+  height: 25px;
+  padding: 0 9px;
+  gap: 3px;
+  white-space: nowrap;
+}
+.bar button {
+  font-size: 11px;
+  font-weight: 400;
+  min-width: 0;
+}
+.bar .modelStatus {
+  max-width: 160px;
+  color: var(--accent);
+}
+.bar button:first-child {
+  color: var(--accent);
+  max-width: 180px;
+}
+.welcome {
+  display: flex;
+  align-items: flex-start;
+  text-align: left;
+  gap: 25px;
+  max-width: 95%;
+  margin: auto;
+  overflow: auto;
+  padding: 22px;
+}
+.welcome .logo {
+  width: 68px;
+  height: 68px;
+  margin: 0;
+}
+.welcome h1 {
+  font-size: 31px;
+  letter-spacing: -1px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.welcomeBody {
+  min-width: 0;
+  width: 330px;
+}
+.welcome p {
+  margin: 4px 0 22px;
+}
+.welcome .actions button,
+.intro button {
+  width: 100%;
+  display: flex;
+  justify-content: flex-start;
+  background: transparent;
+  color: #d5d8e7;
+  padding: 11px 8px;
+  gap: 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  font-size: 13px;
+}
+.actions button svg:first-child,
+.intro svg:first-child,
+.chat header svg {
+  color: var(--accent);
+}
+.welcome .actions button:hover,
+.intro button:hover {
+  background: var(--hover);
+}
+.intro {
+  margin: 30px 19px;
+}
+.intro h2 {
+  font-size: 18px;
+  margin: 10px 0 5px;
+  letter-spacing: -0.3px;
+}
+.intro p {
+  margin: 0 0 20px;
+}
+.composer {
+  background: var(--raised);
+  border: 1px solid #424559;
+  border-radius: 10px;
+  margin: 10px 12px 0;
+}
+.composer textarea {
+  background: transparent;
+  min-height: 80px;
+}
+.composer:focus-within {
+  border-color: var(--accent);
+}
+.composer progress {
+  height: 4px;
+}
+.chat .model {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.messages pre {
+  font-family: inherit;
+}
+.messages pre.code {
+  font:
+    12px/1.6 Consolas,
+    monospace;
+  white-space: pre;
+  overflow: auto;
+  padding: 12px;
+  background: var(--canvas);
+}
+.popup,
+.palette {
+  position: fixed;
+  background: var(--raised);
+  border: 1px solid #383b49;
+  box-shadow: 0 10px 32px #0008;
+  padding: 5px;
+  border-radius: 7px;
+  z-index: 15;
+}
+.popup {
+  min-width: 200px;
+  top: 38px;
+  left: 100px;
+}
+.popup button,
+.palette button {
+  width: 100%;
+  display: flex;
+  justify-content: flex-start;
+  color: #d9dce8;
+  padding: 8px;
+  gap: 10px;
+}
+.menuDismiss {
+  position: fixed;
+  inset: 0;
+  z-index: 14;
+}
+.picker {
+  align-items: flex-start;
+  padding-top: 65px;
+}
+.palette {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 80vw);
+  max-height: 55vh;
+  position: relative;
+}
+.palette input {
+  margin: 3px 3px 6px;
+  background: var(--canvas);
+}
+.palette .selected {
+  box-shadow: inset 2px 0 var(--accent);
+}
+.dock {
+  flex: none;
+  min-height: 0;
+  overflow: hidden;
+  background: #111217;
+}
+.dock:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+.dock header {
+  height: 34px;
+  padding: 0 9px;
+  gap: 3px;
+}
+.dock header button,
+.dock select,
+.sessions button {
+  font: 12px Segoe UI;
+  padding: 4px 6px;
+}
+.dock header .chosen {
+  color: var(--accent);
+  border-bottom: 1px solid var(--accent);
+  border-radius: 0;
+}
+.sessions {
+  overflow-x: auto;
+  flex: none;
+  gap: 4px;
+  padding: 2px 10px;
+  white-space: nowrap;
+}
+.shell {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 2px 0 11px;
+  overflow: hidden;
+}
+.log {
+  padding: 10px 14px;
+}
+.log button {
+  display: block;
+  text-align: left;
+  width: 100%;
+}
+@media (max-width: 1120px) {
+  .bar button:nth-of-type(3),
+  .bar button:nth-of-type(7),
+  .top .layout {
+    display: none;
+  }
+  .bar .modelStatus {
+    max-width: 100px;
+  }
+  .chat header {
+    letter-spacing: 0;
+  }
+  .welcome {
+    flex-direction: column;
+  }
+  .welcome .logo {
+    width: 44px;
+    height: 44px;
+  }
 }

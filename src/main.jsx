@@ -1,8 +1,23 @@
+import { Title, Welcome, Palette, WorkspaceSide, ResizeBar } from "./workbench";
+import { Columns2, FolderPlus, GitBranch } from "lucide-react";
+const ConsolePanel = React.lazy(() =>
+  import("./Terminal").then((m) => ({ default: m.ConsolePanel })),
+);
+import { KeySettings } from "./provider-keys";
 import React, { useState, useEffect, useRef } from "react";
+import { Connection } from "./Connection";
+
+import { TerminalSquare, KeyRound } from "lucide-react";
 import { createRoot } from "react-dom/client";
 import {
   FolderOpen,
-  KeyRound,
+  FileText,
+  Image,
+  FilePlus2,
+  Sparkles,
+  Folder,
+  ArrowUpRight,
+  Braces,
   Files,
   History,
   Brain,
@@ -25,13 +40,256 @@ import {
   Search,
   Layers,
 } from "lucide-react";
-import { Editor, Diff } from "./editor";
-import { cloudProviders, KeySettings, ProviderKey } from "./provider-keys";
+const MonacoEditor = React.lazy(() =>
+  import("./editor").then((m) => ({ default: m.Editor })),
+);
+const MonacoDiff = React.lazy(() =>
+  import("./editor").then((m) => ({ default: m.Diff })),
+);
+const Editor = (props) => (
+  <React.Suspense fallback={<p>Opening editor…</p>}>
+    <MonacoEditor {...props} />
+  </React.Suspense>
+);
+const Diff = (props) => (
+  <React.Suspense fallback={<p>Preparing comparison…</p>}>
+    <MonacoDiff {...props} />
+  </React.Suspense>
+);
 import "./style.css";
+import { Preview } from "./Preview";
+const kind = (name) =>
+  /\.pdf$/i.test(name)
+    ? "pdf"
+    : /\.(jpe?g|png|webp|gif|avif|bmp)$/i.test(name)
+      ? "image"
+      : null;
+const projectName = () =>
+  s.root?.split(/[\\/]/).filter(Boolean).pop() || s.root;
+function Mark({ name }) {
+  const type = kind(name) || name.split(".").pop().toLowerCase();
+  const G =
+    type === "image"
+      ? Image
+      : type === "json"
+        ? Braces
+        : ["txt", "md", "pdf"].includes(type)
+          ? FileText
+          : FileCode2;
+  return (
+    <G
+      size={15}
+      style={{
+        color:
+          {
+            image: "#bd9aff",
+            pdf: "#ff8c90",
+            txt: "#aac7de",
+            md: "#72bfff",
+            js: "#f6cc76",
+            json: "#fac979",
+            css: "#99a7ff",
+            jsx: "#6de3df",
+          }[type] || "#78baff",
+      }}
+    />
+  );
+}
+const Tree = React.memo(function Tree({ files, folders, filter, selected }) {
+  const [fold, toggle] = useState(new Set());
+  const [start, scroll] = useState(0);
+  const query = filter.toLowerCase();
+  const rows = React.useMemo(() => {
+    const root = new Map();
+    function add(name, folder) {
+      if (!name.toLowerCase().includes(query)) return;
+      let at = root;
+      const parts = name.split("/");
+      for (const [index, part] of parts.entries()) {
+        if (!at.has(part))
+          at.set(part, folder || index < parts.length - 1 ? new Map() : null);
+        at = at.get(part);
+      }
+    }
+    folders.forEach((name) => add(name, true));
+    files.forEach((name) => add(name, false));
+    const result = [];
+    function visit(items, base = "", level = 0) {
+      const sorted = [...items].sort(
+        ([a, x], [b, y]) => Number(!!y) - Number(!!x) || a.localeCompare(b),
+      );
+      for (const [label, children] of sorted) {
+        const name = base + label;
+        const expanded = !!children && (!fold.has(name) || !!query);
+        result.push({ name, label, dir: !!children, level, expanded });
+        if (expanded) visit(children, name + "/", level + 1);
+      }
+    }
+    visit(root);
+    return result;
+  }, [files, folders, query, fold]);
+  const first = Math.max(0, Math.min(start - 5, rows.length - 90));
+  return (
+    <div
+      className="scroll"
+      onScroll={(event) =>
+        scroll(Math.floor(event.currentTarget.scrollTop / 27))
+      }
+    >
+      <div className="dir">
+        {projectName()}
+        <i />
+        {files.length}
+      </div>
+      <div style={{ height: rows.length * 27, paddingTop: first * 27 }}>
+        {rows
+          .slice(first, first + 100)
+          .map(({ name, label, dir, level, expanded }) => (
+            <button
+              key={name}
+              title={name}
+              style={{ paddingLeft: 10 + level * 14 }}
+              className={"file " + (selected === name ? "active" : "")}
+              aria-expanded={dir ? expanded : undefined}
+              onContextMenu={(event) => resourceMenu(event, name, dir)}
+              onClick={() => {
+                if (!dir) return edit(name);
+                const next = new Set(fold);
+                if (!next.delete(name)) next.add(name);
+                toggle(next);
+              }}
+            >
+              {dir ? (
+                <>
+                  <ChevronRight
+                    size={12}
+                    style={{ transform: expanded ? "rotate(90deg)" : "" }}
+                  />
+                  <Folder size={15} />
+                </>
+              ) : (
+                <Mark name={name} />
+              )}
+              <span>{label}</span>
+            </button>
+          ))}
+        {!rows.length && (
+          <p className="caption">
+            {query ? "No matching files" : "No files yet"}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+});
+function findFile() {
+  update({ palette: "files" });
+}
+function promptEntry(title, value, accept) {
+  update({ input: { title, value, accept } });
+}
+function promptFolder(parent = "") {
+  promptEntry("New folder · relative path", parent, async (name) => {
+    await call("mkdir", name);
+    await refresh();
+  });
+}
+function closeModel(doc) {
+  doc.closed = true;
+  clearTimeout(doc.timer);
+  if (!doc.editor) doc.model?.dispose();
+}
+function resourceMenu(event, name, dir) {
+  event.preventDefault();
+  const prefix = dir ? name + "/" : name.slice(0, name.lastIndexOf("/") + 1);
+  const affected = () =>
+    s.docs.filter(
+      (doc) => doc.name === name || doc.name.startsWith(name + "/"),
+    );
+  async function mutate(operation, destination) {
+    const docs = affected();
+    if (docs.some((doc) => doc.dirty))
+      throw Error("Save or close modified files first");
+    if (
+      operation === "trash" &&
+      !confirm("Move " + name + " to the recycle bin?")
+    )
+      return;
+    await call(operation, operation === "trash" ? name : { name, destination });
+    for (const doc of docs) closeDoc(doc);
+    s.context = s.context.filter(
+      (file) => file !== name && !file.startsWith(name + "/"),
+    );
+    await refresh();
+    if (destination && !dir) await edit(destination);
+  }
+  const actions = [
+    ["New file", () => promptPath(prefix)],
+    ["New folder", () => promptFolder(prefix)],
+    [
+      "Attach to AI",
+      () =>
+        attach(
+          dir ? s.files.filter((file) => file.startsWith(prefix)) : [name],
+        ),
+    ],
+    ["Copy relative path", () => navigator.clipboard.writeText(name)],
+    [
+      "Rename",
+      () =>
+        promptEntry("Rename resource", name, (destination) =>
+          mutate("rename", destination),
+        ),
+    ],
+    ["Move to trash", () => mutate("trash")],
+  ];
+  update({
+    menu: {
+      x: Math.min(event.clientX, innerWidth - 210),
+      y: Math.min(event.clientY, innerHeight - 230),
+      actions,
+    },
+  });
+}
+function layoutKey() {
+  return "vcode.layout.2." + s.root;
+}
+function persist() {
+  if (!s.root || s.restoring) return;
+  localStorage.setItem(
+    layoutKey(),
+    JSON.stringify({
+      left: s.left,
+      right: s.right,
+      bottom: s.bottom,
+      hideFiles: s.hideFiles,
+      showChat: s.showChat,
+      tabs: s.docs
+        .filter((d) => d.kind || d.before !== null)
+        .map((d) => d.name),
+      active: s.doc?.name,
+      split: s.split?.name,
+    }),
+  );
+}
+function layout(patch) {
+  update(patch);
+  persist();
+}
+async function git() {
+  const current = s;
+  const result = await call("git");
+  if (s === current) update({ git: result });
+}
 const { call, listen } = window.vcode;
 const root = createRoot(document.getElementById("root"));
 const empty = () => ({
   files: [],
+  folders: [],
+  left: 240,
+  right: 360,
+  bottom: 250,
+  side: "Explorer",
   docs: [],
   doc: null,
   panel: null,
@@ -57,16 +315,22 @@ function update(patch) {
   render();
 }
 function fail(error) {
-  update({ error: error.message || String(error) });
+  update({
+    error: (error.message || String(error)).replace(
+      /^Error invoking remote method .+?: Error: /,
+      "",
+    ),
+  });
 }
 window.addEventListener("unhandledrejection", (e) => {
   e.preventDefault();
+  if (e.reason?.name === "Canceled" && e.reason.message === "Canceled") return;
   fail(e.reason);
 });
 async function refresh() {
   const current = s;
-  const [status, files] = await Promise.all([call("status"), call("files")]);
-  if (current === s) update({ status, files });
+  const [status, files] = await Promise.all([call("status"), call("index")]);
+  if (current === s) update({ status, ...files });
 }
 function show(panel) {
   update({ panel });
@@ -77,27 +341,61 @@ async function open() {
     !confirm("Discard unsaved changes and open another workspace?")
   )
     return;
+  if (
+    s.hasShell &&
+    !confirm("Switching folders will close the running terminal. Continue?")
+  )
+    return;
   const project = await call("open");
   if (!project) return;
+  for (const doc of s.docs) closeModel(doc);
   s = {
     ...empty(),
     ...project,
     preferredProvider: s.root ? undefined : s.preferredProvider,
   };
-  render();
-  await refresh();
+  const saved = JSON.parse(localStorage.getItem(layoutKey()) || "{}");
+  const { tabs = [], active, split: splitName, ...prefs } = saved;
+  update({ ...prefs, restoring: true });
+  git();
+  update({ status: await call("status") });
+  for (const name of tabs.filter((name) => s.files.includes(name)).slice(-20)) {
+    try {
+      await edit(name);
+    } catch (err) {
+      fail(err);
+    }
+  }
+  s.doc = s.docs.find((d) => d.name === active) || s.doc;
+  s.split = s.docs.find((d) => d.name === splitName && d !== s.doc);
+  update({ restoring: false });
 }
 async function edit(name, line) {
   const current = s;
   let doc = s.docs.find((d) => d.name === name);
   if (!doc) {
-    const before = await call("read", name);
+    const type = kind(name);
+    const data = await call(type ? "previewBytes" : "document", name);
+    const before = type ? null : data.text;
     if (current !== s) return;
-    doc = { name, before, content: before ?? "", dirty: before === null };
+    if (s.docs.some((d) => d.name === name)) return edit(name, line);
+    doc = type
+      ? { name, kind: type, bytes: data }
+      : {
+          name,
+          before,
+          encoding: data.encoding,
+          readOnly: data.readOnly,
+          content: before ?? "",
+          dirty: before === null,
+        };
     s.docs.push(doc);
   }
+  if (doc === s.split) {
+    s.split = null;
+  }
   doc.line = line;
-  update({ doc, panel: null });
+  layout({ doc, panel: null, inlineStatus: null });
   if (line && doc.editor) {
     doc.editor.revealLineInCenter(line);
     doc.editor.setSelection({
@@ -111,30 +409,53 @@ async function edit(name, line) {
 function closeDoc(doc) {
   if (doc.dirty && !confirm("Discard unsaved changes in " + doc.name + "?"))
     return;
+  closeModel(doc);
+  if (s.split === doc) s.split = null;
+  s.diagnostics = s.diagnostics.filter((d) => d.file !== doc.name);
   s.docs = s.docs.filter((d) => d !== doc);
   if (s.doc === doc) s.doc = s.docs.at(-1);
+  if (s.doc === s.split) s.split = null;
+  persist();
   render();
 }
 async function save(doc) {
+  clearTimeout(doc.timer);
+  if (doc.closed || !doc.dirty) return;
+  if (doc.saving) {
+    doc.queued = true;
+    return;
+  }
   const { name, before, content } = doc;
-  await call("save", { name, before, content });
-  doc.before = content;
-  doc.dirty = doc.content !== content;
-  await refresh();
+  doc.saving = true;
+  try {
+    await call("save", { name, before, content });
+    doc.before = content;
+    doc.dirty = doc.content !== content;
+    persist();
+    git();
+    await refresh();
+  } finally {
+    doc.saving = false;
+    if (doc.queued) {
+      doc.queued = false;
+      await save(doc);
+    }
+  }
 }
 async function reloadChanged() {
   const current = s;
   for (const doc of [...current.docs]) {
-    if (doc.dirty) continue;
+    if (doc.dirty || doc.kind || doc.readOnly) continue;
     const before = await call("read", doc.name);
     if (doc.dirty || doc.before === before || current !== s) continue;
     if (before === null) closeDoc(doc);
     else {
       doc.before = before;
       doc.content = before;
-      doc.editor?.setValue(before);
+      doc.model?.setValue(before);
     }
   }
+  git();
   await refresh();
 }
 listen((event) => {
@@ -145,16 +466,27 @@ listen((event) => {
     s.diagnostics.unshift({ message: event.diagnostic, source: "Preview" });
   else if (s.runs[event.id]) {
     const run = s.runs[event.id];
+    if (event.delta) {
+      run.partial = (run.partial || "") + event.delta;
+      if (!run.frame)
+        run.frame = requestAnimationFrame(() => {
+          run.frame = 0;
+          render();
+        });
+      return;
+    }
     run.state = event.state;
     if (run.mode !== "Complete") s.events.push(event);
   }
   render();
 });
 function attach(names) {
+  s.simple = false;
+  names = names.filter((n) => !kind(n));
   update({ context: [...new Set([...s.context, ...names])] });
 }
 function extra(label, text) {
-  if (text) update({ extras: [...s.extras, { label, text }] });
+  if (text) update({ simple: false, extras: [...s.extras, { label, text }] });
 }
 function addDiagnostic(item, action) {
   update({
@@ -172,31 +504,38 @@ function addDiagnostic(item, action) {
   });
   if (item.file) attach([item.file]);
 }
-async function run(mode, text, team, token) {
+async function run(mode, text, team) {
   const current = s;
   const id = crypto.randomUUID();
-  const completion = mode === "Complete";
+
+  const target = team?.model || s.config.models[mode] || s.config.model;
+  if (
+    !target?.includes("/") ||
+    !target.split("/").slice(1).join("") ||
+    (s.config.localOnly && !target.startsWith("Local/"))
+  ) {
+    update({ panel: "Models & usage", error: "" });
+    return;
+  }
   const entry = { id, mode, text, team, state: "Starting" };
   s.runs[id] = entry;
   if (team) team.run = id;
   const history =
-    completion || team || !s.includeHistory
+    team || !s.includeHistory
       ? []
       : s.messages.slice(-8).map(({ role, content }) => ({ role, content }));
-  const files = completion ? [] : team ? team.files : s.context;
-  if (!completion && !team) {
+  const files = team ? team.files : s.simple && mode === "Ask" ? [] : s.context;
+  if (!team) {
     s.messages.push({ role: "user", content: text });
     update({ prompt: "", error: "", plan: mode === "Plan" ? null : s.plan });
   }
-  const subscription = token?.onCancellationRequested(() =>
-    call("control", { id, action: "stop" }),
-  );
+
   try {
     const result = await call("run", {
       id,
       mode,
       text:
-        completion || team
+        (s.simple && mode === "Ask") || team
           ? text
           : [
               text,
@@ -204,10 +543,11 @@ async function run(mode, text, team, token) {
             ].join("\n"),
       history,
       files,
+      simple: s.simple && mode === "Ask" && !team,
       team,
     });
     if (current !== s) return;
-    if (completion) return result.answer;
+
     if (team) {
       Object.assign(team, result, { done: true });
       return;
@@ -228,17 +568,16 @@ async function run(mode, text, team, token) {
       });
     }
   } catch (error) {
-    if (current !== s || token?.isCancellationRequested) return;
+    if (current !== s) return;
     if (team) team.error = error.message;
-    else if (!completion) s.retry = { mode, text };
+    else s.retry = { mode, text };
     fail(error);
   } finally {
-    subscription?.dispose();
     if (current === s) {
       delete s.runs[id];
       render();
       if (mode === "Agent") await reloadChanged();
-      else await refresh();
+      else update({ status: await call("status") });
     }
   }
 }
@@ -329,6 +668,11 @@ function Explorer() {
             if (name) edit(name);
           }}
         />
+        <Icon
+          icon={FolderPlus}
+          label="New folder"
+          onClick={() => promptFolder()}
+        />
         <Icon icon={RefreshCw} label="Refresh files" onClick={reloadChanged} />
       </header>
       <div className="filter">
@@ -339,26 +683,27 @@ function Explorer() {
           onChange={(e) => set(e.target.value)}
         />
       </div>
-      <div className="scroll">
-        {s.files
-          .filter((file) => file.toLowerCase().includes(filter.toLowerCase()))
-          .map((file) => (
-            <button
-              className={"file " + (s.doc?.name === file ? "active" : "")}
-              key={file}
-              title={file}
-              onClick={() => edit(file)}
-            >
-              <FileCode2 size={14} />
-              {file}
-            </button>
-          ))}
-      </div>
+      <Tree
+        key={s.root}
+        filter={filter}
+        selected={s.doc?.name}
+        files={s.files}
+        folders={s.folders}
+      />
     </aside>
   );
 }
-function promptPath() {
-  update({ input: { title: "New file · relative path", accept: edit } });
+function promptPath(parent = "") {
+  promptEntry("New file · relative path", parent, async (name) => {
+    await call("save", {
+      name,
+      before: null,
+      content: "",
+      title: "Create file",
+    });
+    await refresh();
+    await edit(name);
+  });
 }
 function InputPanel() {
   const { title, accept, value } = s.input;
@@ -465,6 +810,17 @@ function Plan() {
   );
 }
 function References({ text }) {
+  const parts = text.split(/```[^\n]*\n([\s\S]*?)```/g);
+  if (parts.length > 1)
+    return parts.map((part, i) =>
+      i % 2 ? (
+        <pre key={i} className="code">
+          {part}
+        </pre>
+      ) : (
+        <References key={i} text={part} />
+      ),
+    );
   return (
     <pre>
       {text.split(/([\w./-]+:\d+)/g).map((part, i) => {
@@ -499,6 +855,7 @@ function Controls({ entry }) {
   return (
     <div>
       <p>{entry.state}</p>
+      {entry.partial && <pre>{entry.partial}</pre>}
       <div className="row">
         <button onClick={() => control(entry.paused ? "resume" : "pause")}>
           {entry.paused ? "Resume" : "Pause"}
@@ -516,8 +873,8 @@ function Chat() {
   const ref = useRef();
   useEffect(() => {
     ref.current.scrollTop = ref.current.scrollHeight;
-  }, [s.messages.length, s.events.length, s.plan]);
-  const mention = s.prompt.match(/@([^\s@]*)$/);
+  }, [s.messages.length, s.events.length, s.plan, active?.partial]);
+  const mention = !s.simple && s.prompt.match(/@([^\s@]*)$/);
   const contextBytes = new TextEncoder().encode(
     [
       s.prompt,
@@ -541,7 +898,25 @@ function Chat() {
   return (
     <section className="chat">
       <header>
-        <Layers size={16} /> ASSISTANT
+        <Sparkles size={16} /> VCODE AI
+        <select
+          disabled={!!active}
+          value={s.simple ? "Simple chat" : "Coding session"}
+          onChange={(e) =>
+            update({
+              simple: e.target.value === "Simple chat",
+              mode: "Ask",
+              context: [],
+              extras: [],
+              plan: null,
+              messages: [],
+              includeHistory: false,
+            })
+          }
+        >
+          <option>Coding session</option>
+          <option>Simple chat</option>
+        </select>
         <i />
         <Icon
           icon={Plus}
@@ -561,30 +936,40 @@ function Chat() {
       <div className="messages scroll" ref={ref}>
         {!s.messages.length && !active && (
           <div className="intro">
-            <span className="spark">✧</span>
-            <h2>Work with your code</h2>
+            <Sparkles className="spark" size={26} />
+            <h2>{s.simple ? "Simple chat" : "What are we building?"}</h2>
             <p>
-              {s.config.strict
-                ? "Attach files to share with the model."
-                : "Automatic context can discover relevant project files."}
+              {s.simple
+                ? "Ask a question without sharing project files."
+                : s.config.strict
+                  ? "Choose a task and attach the files you want to share."
+                  : "Automatic context can discover relevant project files."}
             </p>
-            {[
-              "Explain this file",
-              "Plan a refactor",
-              "Find potential bugs",
-            ].map((label, i) => (
-              <button
-                key={label}
-                disabled={!s.doc}
-                onClick={() => {
-                  attach([s.doc.name]);
-                  update({ mode: ["Ask", "Plan", "Debug"][i], prompt: label });
-                }}
-              >
-                <ChevronRight size={14} />
-                {label}
-              </button>
-            ))}
+            {!s.simple &&
+              [
+                "Explain this file",
+                "Plan a refactor",
+                "Find potential bugs",
+              ].map((label, i) => (
+                <button
+                  key={label}
+                  onClick={() => {
+                    if (s.doc && !s.doc.kind) attach([s.doc.name]);
+                    else show("Context Manager");
+                    update({
+                      mode: ["Ask", "Plan", "Debug"][i],
+                      prompt: label,
+                    });
+                  }}
+                >
+                  {React.createElement([FileText, Layers, Bug][i], {
+                    size: 15,
+                  })}
+                  {label}
+                  <i />
+                  <ArrowUpRight size={14} />
+                </button>
+              ))}
           </div>
         )}
         {s.messages.map((m, i) => (
@@ -640,7 +1025,7 @@ function Chat() {
         <progress value={contextBytes} max={s.config.context} />
         {mention && (
           <div className="choices">
-            {[...shortcuts, ...s.files]
+            {[...shortcuts, ...s.files.filter((n) => !kind(n))]
               .filter((name) => name.includes(mention[1]))
               .slice(0, 10)
               .map((name) => (
@@ -706,12 +1091,15 @@ function Chat() {
           }}
         />
         <div className="row">
-          <Icon
-            icon={Paperclip}
-            label="Context Manager"
-            onClick={() => show("Context Manager")}
-          />
+          {!s.simple && (
+            <Icon
+              icon={Paperclip}
+              label="Context Manager"
+              onClick={() => show("Context Manager")}
+            />
+          )}
           <select
+            disabled={s.simple}
             value={s.mode}
             onChange={(e) => update({ mode: e.target.value })}
           >
@@ -737,45 +1125,329 @@ function Chat() {
     </section>
   );
 }
+function toggleTerminal() {
+  layout({ hasShell: true, shellVisible: !s.shellVisible });
+}
+function focusAI() {
+  layout({ showChat: true });
+  requestAnimationFrame(() =>
+    document.querySelector(".composer textarea")?.focus(),
+  );
+}
+function sidebar(side) {
+  layout({ side, hideFiles: s.side === side && !s.hideFiles });
+}
+function split() {
+  if (s.split) return layout({ split: null });
+  const other = s.docs.find((d) => d !== s.doc);
+  if (!other)
+    return update({ error: "Open a second file to split the editor." });
+  layout({ split: other });
+}
+function commands() {
+  const actions = [
+    { group: "File", label: "Open folder", shortcut: "Ctrl O", run: open },
+    { group: "File", label: "API keys", run: () => show("API keys") },
+    {
+      group: "View",
+      label: "Command palette",
+      shortcut: "Ctrl Shift P",
+      run: () => update({ palette: "commands" }),
+    },
+  ];
+  if (!s.root) return actions;
+  return [
+    ...actions,
+    {
+      group: "File",
+      label: "New file",
+      shortcut: "Ctrl N",
+      run: () => promptPath(),
+    },
+    { group: "File", label: "New folder", run: () => promptFolder() },
+    ...(s.doc && !s.doc.kind
+      ? [
+          {
+            group: "File",
+            label: "Save file",
+            shortcut: "Ctrl S",
+            run: () => save(s.doc),
+          },
+          {
+            group: "File",
+            label: "Find and replace",
+            shortcut: "Ctrl H",
+            run: () =>
+              s.doc.editor?.trigger(
+                "keyboard",
+                "editor.action.startFindReplaceAction",
+                {},
+              ),
+          },
+        ]
+      : []),
+    {
+      group: "View",
+      label: "Toggle sidebar",
+      layout: 0,
+      shortcut: "Ctrl B",
+      run: () => layout({ hideFiles: !s.hideFiles }),
+    },
+    {
+      group: "View",
+      label: "Search project",
+      shortcut: "Ctrl Shift F",
+      run: () => layout({ side: "Search", hideFiles: false }),
+    },
+    {
+      group: "View",
+      label: "Toggle assistant",
+      layout: 2,
+      run: () => layout({ showChat: !s.showChat }),
+    },
+    { group: "View", label: "Split editor", run: split },
+    { group: "View", label: "AI providers", run: () => show("Models & usage") },
+    { group: "View", label: "Editor settings", run: () => show("Settings") },
+    {
+      group: "View",
+      label: "Trigger inline suggestion",
+      shortcut: "Alt \\",
+      run: () => {
+        s.doc?.editor?.focus();
+        s.doc?.editor?.trigger(
+          "keyboard",
+          "editor.action.inlineSuggest.trigger",
+          { explicit: true },
+        );
+      },
+    },
+    {
+      group: "Terminal",
+      label: "Toggle terminal panel",
+      layout: 1,
+      shortcut: "Ctrl \u0060",
+      run: toggleTerminal,
+    },
+    {
+      group: "Terminal",
+      label: "Show diagnostics",
+      run: () => show("Diagnostics"),
+    },
+  ];
+}
+function editContent(doc, content) {
+  const dirty = doc.dirty;
+  doc.content = content;
+  doc.dirty = content !== doc.before;
+  if (dirty !== doc.dirty) render();
+  clearTimeout(doc.timer);
+  if (s.config.autosave && doc.dirty)
+    doc.timer = setTimeout(() => {
+      if (!doc.closed && s.config.autosave) save(doc);
+    }, 1000);
+}
+function cursor(doc, pos, language) {
+  doc.position = pos;
+  doc.language = language;
+  const el = document.getElementById("cursor");
+  if (el && doc === s.doc) el.textContent = cursorText(doc);
+}
+function cursorText(doc) {
+  const pos = doc?.position;
+  return pos
+    ? "Ln " +
+        pos.lineNumber +
+        ", Col " +
+        pos.column +
+        "  ·  " +
+        doc.language +
+        "  ·  " +
+        doc.encoding
+    : "";
+}
+function Pane({ doc, secondary }) {
+  return (
+    <section className="pane">
+      <header className="crumb">
+        <span title={doc.name}>{doc.name.split("/").join("  ›  ")}</span>
+        <i />
+        {doc.kind || doc.readOnly ? (
+          <small>Read only</small>
+        ) : (
+          <>
+            <Icon
+              icon={Paperclip}
+              label="Attach file to AI"
+              onClick={() => attach([doc.name])}
+            />
+            <Icon icon={Save} label="Save file" onClick={() => save(doc)} />
+          </>
+        )}
+        <Icon
+          icon={secondary ? X : Columns2}
+          label={secondary ? "Close split" : "Split editor"}
+          onClick={split}
+        />
+      </header>
+      {doc.kind ? (
+        <Preview key={doc.name} doc={doc} />
+      ) : (
+        <Editor
+          doc={doc}
+          config={s.config}
+          onChange={(value) => editContent(doc, value)}
+          save={() => save(doc)}
+          diagnostics={(items) =>
+            update({
+              diagnostics: [
+                ...s.diagnostics.filter((d) => d.file !== doc.name),
+                ...items.map((d) => ({ ...d, file: doc.name })),
+              ],
+            })
+          }
+          related={() => s.context}
+          position={(pos, lang) => cursor(doc, pos, lang)}
+          report={(status, detail) =>
+            update({ inlineStatus: status, inlineDetail: detail })
+          }
+          account={async () => {
+            const current = s;
+            const usage = await call("usage");
+            if (s === current) update({ status: { ...s.status, usage } });
+          }}
+        />
+      )}
+    </section>
+  );
+}
+function Tabs() {
+  return (
+    <header
+      className="tabs"
+      onWheel={(e) => (e.currentTarget.scrollLeft += e.deltaY)}
+    >
+      {s.docs.map((d) => (
+        <div
+          draggable
+          key={d.name}
+          onDragStart={(e) =>
+            e.dataTransfer.setData("application/vcode-tab", d.name)
+          }
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            const source = s.docs.find(
+              (item) =>
+                item.name === e.dataTransfer.getData("application/vcode-tab"),
+            );
+            if (!source || source === d) return;
+            const index = s.docs.indexOf(d);
+            s.docs.splice(s.docs.indexOf(source), 1);
+            s.docs.splice(index, 0, source);
+            layout({ docs: s.docs });
+          }}
+          className={s.doc === d ? "active" : ""}
+        >
+          <button title={d.name} onClick={() => edit(d.name)}>
+            <Mark name={d.name} />
+            {d.name.split("/").pop()}
+            {d.dirty ? " •" : ""}
+          </button>
+          <Icon icon={X} label="Close file" onClick={() => closeDoc(d)} />
+        </div>
+      ))}
+    </header>
+  );
+}
 function App() {
+  useEffect(() => {
+    const resize = () => render();
+    const warn = (e) => {
+      if (s.docs.some((doc) => doc.dirty)) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    const key = (e) => {
+      if (e.key === "Escape") {
+        if (s.menu) update({ menu: null });
+        else if (s.input) update({ input: null });
+        else if (s.panel && !s.permissions.length) show(null);
+        return;
+      }
+      if (
+        !(e.ctrlKey || e.metaKey) ||
+        s.input ||
+        s.panel ||
+        s.permissions.length ||
+        s.palette
+      )
+        return;
+      const shortcut = (e.shiftKey ? "shift " : "") + e.key.toLowerCase();
+      const action = {
+        o: open,
+        p: findFile,
+        "shift p": () => update({ palette: "commands" }),
+        ...(s.root
+          ? {
+              "\u0060": toggleTerminal,
+              n: () => promptPath(),
+              b: () => layout({ hideFiles: !s.hideFiles }),
+              l: focusAI,
+              "shift f": () => layout({ side: "Search", hideFiles: false }),
+              w: () => s.doc && closeDoc(s.doc),
+              "\\": split,
+            }
+          : {}),
+      }[shortcut];
+      if (action) {
+        e.preventDefault();
+        e.stopPropagation();
+        action();
+      }
+    };
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("resize", resize);
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("resize", resize);
+      window.removeEventListener("beforeunload", warn);
+    };
+  }, []);
   const doc = s.doc;
   const usage = s.status.usage;
   const total = usage.reduce((sum, r) => sum + (r.total || 0), 0);
+  const left = Math.min(s.left, innerWidth * 0.27);
+  const right = Math.min(s.right, innerWidth * 0.36);
+  const bottom = Math.min(s.bottom, innerHeight * 0.54);
+  const target = s.config?.models.Complete || s.config?.model;
+  const inline = !s.config?.autocomplete
+    ? "Off"
+    : !target || (s.config.localOnly && !target.startsWith("Local/"))
+      ? "Unavailable"
+      : s.inlineStatus || "Ready";
   return (
-    <main>
-      <header className="top">
-        <b className="logo">V</b>
-        <strong>Vcode</strong>
-        <button onClick={open}>
-          <FolderOpen size={15} />
-          Open folder
-        </button>
-        <i />
-        <span className="path">{s.root}</span>
-        <i />
-        <button onClick={() => show("API keys")}>
-          <KeyRound size={15} /> API keys
-        </button>
-        {s.root && (
-          <>
-            <button onClick={() => call("stop")} className="stop">
-              <Square size={12} />
-              Stop all agents
-            </button>
-            <Icon
-              icon={PanelRight}
-              label="Toggle assistant"
-              onClick={() => update({ showChat: !s.showChat })}
-            />
-          </>
-        )}
-      </header>
+    <main
+      data-theme={s.config?.theme}
+      style={{ "--left": left + "px", "--right": right + "px" }}
+    >
+      <Title
+        name={projectName()}
+        commands={commands()}
+        palette={findFile}
+        keys={() => show("API keys")}
+        active={Object.keys(s.runs).length > 0}
+        stop={() => call("stop")}
+      />
       <div className="work">
         {s.root && (
           <>
             <nav>
               {[
                 [Files, "Explorer"],
+                [Search, "Search"],
+                [GitBranch, "Source Control"],
+                [Sparkles, "AI Chat"],
                 [Layers, "Context Manager"],
                 [Brain, "Project Brain"],
                 [History, "Time Machine"],
@@ -783,91 +1455,159 @@ function App() {
                 [Monitor, "Live Preview"],
                 [Users, "AI Team"],
                 [ShieldCheck, "Permissions"],
-                [Settings2, "Models & usage"],
-              ].map(([icon, title]) => (
+                [KeyRound, "Models & usage"],
+                [Settings2, "Settings"],
+              ].map(([icon, title], index) => (
                 <Icon
                   key={title}
                   icon={icon}
                   label={title}
                   active={
-                    s.panel === title || (title === "Explorer" && !s.hideFiles)
+                    s.panel === title || (s.side === title && !s.hideFiles)
                   }
                   onClick={() =>
-                    title === "Explorer"
-                      ? update({ hideFiles: !s.hideFiles })
-                      : show(title)
+                    index < 3
+                      ? sidebar(title)
+                      : index === 3
+                        ? layout({ showChat: !s.showChat })
+                        : show(title)
                   }
                 />
               ))}
             </nav>
-            {!s.hideFiles && <Explorer />}
+            {!s.hideFiles && (
+              <>
+                {s.side === "Explorer" ? (
+                  <Explorer />
+                ) : (
+                  <WorkspaceSide
+                    key={s.side}
+                    mode={s.side}
+                    edit={edit}
+                    git={s.git}
+                    refresh={git}
+                  />
+                )}
+                <ResizeBar
+                  size={left}
+                  min={170}
+                  max={innerWidth * 0.27}
+                  change={(left) => layout({ left })}
+                  reset={240}
+                />
+              </>
+            )}
           </>
         )}
         <section className="center">
           {doc ? (
             <>
-              <header className="tabs">
-                {s.docs.map((d) => (
-                  <div key={d.name} className={doc === d ? "active" : ""}>
-                    <button onClick={() => update({ doc: d })}>
-                      {d.name.split("/").pop()}
-                      {d.dirty ? " •" : ""}
-                    </button>
-                    <Icon
-                      icon={X}
-                      label="Close file"
-                      onClick={() => closeDoc(d)}
-                    />
-                  </div>
-                ))}
-              </header>
-              <header className="crumb">
-                {doc.name}
-                <i />
-                <button onClick={() => attach([doc.name])}>+ Context</button>
-                <Icon icon={Save} label="Save file" onClick={() => save(doc)} />
-              </header>
-              <Editor
-                doc={doc}
-                config={s.config}
-                onChange={(content) => {
-                  doc.content = content;
-                  doc.dirty = content !== doc.before;
-                  render();
-                }}
-                save={() => save(doc)}
-                diagnostics={(items) =>
-                  update({
-                    diagnostics: [
-                      ...s.diagnostics.filter((d) => d.file !== doc.name),
-                      ...items.map((d) => ({ ...d, file: doc.name })),
-                    ],
-                  })
-                }
-                complete={(text, token) => run("Complete", text, null, token)}
-              />
+              <Tabs />
+              <div className="panes">
+                <Pane key={doc.name} doc={doc} />
+                {s.split && s.split !== doc && (
+                  <Pane key={s.split.name} secondary doc={s.split} />
+                )}
+              </div>
             </>
           ) : (
-            <div className="welcome">
-              <b className="logo">V</b>
-              <h1>{s.root ? "Select a file" : "Vcode"}</h1>
-              <p>
-                {s.root
-                  ? "Open a file from the explorer to start editing."
-                  : "Open a project to start coding with local AI."}
-              </p>
-              <button className="primary" onClick={s.root ? promptPath : open}>
-                <FolderOpen size={17} />
-                {s.root ? "New file" : "Open project folder"}
-              </button>
-            </div>
+            <Welcome
+              name={projectName()}
+              open={open}
+              newFile={() => promptPath()}
+              find={findFile}
+              chat={focusAI}
+              keys={() => show("API keys")}
+            />
+          )}
+          {s.hasShell && (
+            <>
+              {s.shellVisible && (
+                <ResizeBar
+                  axis="y"
+                  invert
+                  min={136}
+                  max={innerHeight * 0.54}
+                  size={bottom}
+                  reset={250}
+                  change={(bottom) => layout({ bottom })}
+                />
+              )}
+              <React.Suspense fallback={<p>Loading terminal…</p>}>
+                <ConsolePanel
+                  key={s.root}
+                  initial="Terminal"
+                  height={bottom}
+                  visible={s.shellVisible}
+                  hide={toggleTerminal}
+                  close={() => update({ hasShell: false, shellVisible: false })}
+                  diagnostics={s.diagnostics}
+                  events={s.events}
+                  openDiagnostic={(item) =>
+                    item.file
+                      ? edit(item.file, item.startLineNumber)
+                      : show("Diagnostics")
+                  }
+                />
+              </React.Suspense>
+            </>
           )}
         </section>
-        {s.root && s.showChat && <Chat />}
+        {s.root && s.showChat && (
+          <>
+            <ResizeBar
+              size={right}
+              min={275}
+              max={innerWidth * 0.36}
+              invert
+              change={(right) => layout({ right })}
+              reset={360}
+            />
+            <Chat />
+          </>
+        )}
       </div>
+      {s.palette && (
+        <Palette
+          commands={commands()}
+          files={s.files}
+          edit={edit}
+          close={() => update({ palette: null })}
+          commandsOnly={s.palette === "commands"}
+        />
+      )}
+      {s.menu && (
+        <div className="menuDismiss" onMouseDown={() => update({ menu: null })}>
+          <div
+            className="popup"
+            style={{ top: s.menu.y, left: s.menu.x }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            {s.menu.actions.map(([label, run]) => (
+              <button
+                key={label}
+                onClick={() => {
+                  update({ menu: null });
+                  run();
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <footer className="bar">
         {s.root ? (
           <>
+            <button onClick={() => sidebar("Source Control")}>
+              <GitBranch size={13} />
+              {s.git?.branch || projectName()}
+            </button>
+            <button onClick={toggleTerminal}>
+              <TerminalSquare size={14} />
+              Terminal
+            </button>
             <button onClick={() => show("Permissions")}>
               {s.config.preset}
             </button>
@@ -875,6 +1615,19 @@ function App() {
               {s.diagnostics.length} diagnostics
             </button>
             <i />
+            <span id="cursor">{cursorText(doc)}</span>
+            <button
+              title={s.inlineDetail || target || "Choose a model"}
+              onClick={() => show("Settings")}
+            >
+              Inline · {inline}
+            </button>
+            <button
+              className="modelStatus"
+              onClick={() => show("Models & usage")}
+            >
+              {s.config.models[s.mode] || s.config.model || "Select model"}
+            </button>
             <button onClick={() => show("Context Manager")}>
               {s.context.length} files ·{" "}
               {s.config.strict ? "Strict" : "Automatic"}
@@ -919,6 +1672,7 @@ function App() {
       ) : (
         s.panel && <Tools key={s.panel} />
       )}
+
       {s.input && <InputPanel />}
       {s.permissions[0] && <Permission item={s.permissions[0]} />}
       {s.error && (
@@ -934,38 +1688,50 @@ function App() {
     </main>
   );
 }
-window.smokeTest = async () => {
-  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  await open();
-  await edit("README.md");
-  await wait(1200);
-  if (!s.doc.editor?.getValue().startsWith("# Vcode"))
-    throw Error("Monaco failed to load");
-  for (const title of [
-    "Context Manager",
-    "Project Brain",
-    "Permissions",
-    "Models & usage",
-    "Live Preview",
-    "Time Machine",
-    "Diagnostics",
-    "AI Team",
-  ]) {
-    show(title);
-    await wait(130);
-    if (!document.querySelector(".panel header")?.textContent.includes(title))
-      throw Error("Failed to mount " + title);
-  }
-  show(null);
-  return "Editor ready";
-};
+if (new URLSearchParams(location.search).has("smoke"))
+  window.smokeTest = async () => {
+    window.fixture = {
+      state: () => s,
+      open: edit,
+      save,
+      layout,
+      update,
+      refresh,
+      closeDoc,
+      toggleTerminal,
+    };
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    await open();
+    await edit("README.md");
+    for (let i = 0; i < 100 && !s.doc.editor; i++) await wait(100);
+    if (!s.doc.editor?.getValue().startsWith("# Vcode"))
+      throw Error("Monaco failed to load");
+    for (const title of [
+      "Context Manager",
+      "Project Brain",
+      "Permissions",
+      "Models & usage",
+      "Live Preview",
+      "Time Machine",
+      "Diagnostics",
+      "AI Team",
+      "Settings",
+    ]) {
+      show(title);
+      await wait(130);
+      if (!document.querySelector(".panel header")?.textContent.includes(title))
+        throw Error("Failed to mount " + title);
+    }
+    show(null);
+    return "Editor ready";
+  };
 render();
 
 function Tools() {
   const [config, set] = useState(() => structuredClone(s.config));
   const [filter, search] = useState("");
   const [item, select] = useState(null);
-  const [loading, busy] = useState(false);
+
   const [note, write] = useState({ category: "Custom Memories", text: "" });
   const [team, assign] = useState({
     name: "Frontend",
@@ -977,9 +1743,7 @@ function Tools() {
   const [url, address] = useState("http://localhost:5173");
   const [size, resize] = useState("1280x800");
   const [zoom, scale] = useState(1);
-  const [provider, choose] = useState(
-    s.preferredProvider || config.model.split("/")[0] || "Local",
-  );
+
   const [price, rate] = useState({});
   const [range, period] = useState(30);
   const field = (key, label, type = "number") => (
@@ -1008,9 +1772,30 @@ function Tools() {
     </label>
   );
   async function apply(close = true) {
-    const saved = await call("config", config);
+    const model = config.models.Complete || config.model;
+    let acceptInline = false;
+    if (
+      config.autocomplete &&
+      (!s.config.autocomplete ||
+        model !== (s.config.models.Complete || s.config.model) ||
+        config.url !== s.config.url ||
+        config.ollamaFim !== s.config.ollamaFim)
+    ) {
+      if (!model) throw Error("Choose an autocomplete model first");
+      if (config.localOnly && !model.startsWith("Local/"))
+        throw Error("Local Only requires a local autocomplete model");
+      acceptInline = confirm(
+        "Allow automatic inline requests to " +
+          model +
+          " in this workspace? This shares nearby code, imports, and declarations from up to two attached files while typing. Provider charges may apply.",
+      );
+      if (!acceptInline) return false;
+    }
+    const saved = await call("config", { ...config, acceptInline });
     update({
       config: saved,
+      inlineStatus: null,
+      inlineDetail: null,
       panel: close ? null : s.panel,
       preferredProvider: undefined,
     });
@@ -1024,15 +1809,6 @@ function Tools() {
       </button>
     </footer>
   );
-  async function discover() {
-    busy(true);
-    try {
-      await apply(false);
-      update({ models: await call("models", provider) });
-    } finally {
-      busy(false);
-    }
-  }
   async function preview(action) {
     const [width, height] = size.split("x").map(Number);
     const shot = await call("preview", { action, url, width, height, zoom });
@@ -1043,6 +1819,7 @@ function Tools() {
         panel: null,
         showChat: true,
         mode: "Agent",
+        simple: false,
         prompt: "Find the source for this element and ",
       });
     } else if (shot) select(shot);
@@ -1096,62 +1873,68 @@ function Tools() {
   const order = (a, b) => Number(!!b.pin) - Number(!!a.pin);
   return (
     <Panel title={s.panel} wide={!!item && s.panel !== "Live Preview"}>
+      {s.panel === "Settings" && (
+        <>
+          <h3>Editor</h3>
+          <label>
+            Theme
+            <select
+              value={config.theme}
+              onChange={(e) => set({ ...config, theme: e.target.value })}
+            >
+              <option>Midnight</option>
+              <option>Graphite</option>
+            </select>
+          </label>
+          {field("fontSize", "Editor font size (10–32)")}
+          {check("autosave", "Save one second after editing")}
+          <h3>Inline completion</h3>
+          {check("autocomplete", "Enable inline suggestions")}
+          <label>
+            Completion model
+            <input
+              value={config.models.Complete || ""}
+              placeholder={config.model || "Provider/model-id"}
+              onChange={(e) =>
+                set({
+                  ...config,
+                  models: { ...config.models, Complete: e.target.value },
+                })
+              }
+            />
+          </label>
+          {check(
+            "ollamaFim",
+            "Use Ollama fill-in-the-middle for a compatible local model",
+          )}
+          {check("multiline", "Multi-line suggestions")}
+          {field("delay", "Delay in milliseconds (minimum 120)")}
+          {field("length", "Maximum completion tokens")}
+          {field(
+            "disabledLanguages",
+            "Excluded languages, comma-separated",
+            "text",
+          )}
+          <p>
+            Alt + backslash requests a suggestion. Tab accepts it, Escape
+            dismisses it and Ctrl + Right accepts a word.
+          </p>
+          {s.inlineDetail && <p className="warn">{s.inlineDetail}</p>}
+          {check("stream", "Stream Ask and Debug replies")}
+          {saveSettings}
+        </>
+      )}
       {s.panel === "Models & usage" && (
         <>
-          <h3>Connection</h3>
-          {check("localOnly", "Local Only")}
-          <div className="row">
-            <select
-              aria-label="Model provider"
-              disabled={loading}
-              value={provider}
-              onChange={(e) => choose(e.target.value)}
-            >
-              {["Local", ...cloudProviders].map((name) => (
-                <option key={name}>{name}</option>
-              ))}
-            </select>
-            <button
-              disabled={loading || (config.localOnly && provider !== "Local")}
-              onClick={discover}
-            >
-              {loading ? "Connecting…" : "Save & discover models"}
-            </button>
-          </div>
-          {provider === "Local" ? (
-            <>
-              {field("url", "Local OpenAI-compatible URL", "text")}
-              <small>
-                Ollama uses port 11434 and LM Studio uses 1234. Include /v1.
-              </small>
-            </>
-          ) : (
-            <>
-              <ProviderKey
-                key={provider}
-                provider={provider}
-                onChange={() =>
-                  update({ models: [], preferredProvider: provider })
-                }
-              />
-              {config.localOnly && (
-                <p>Turn off Local Only to discover and use cloud models.</p>
-              )}
-            </>
+          {s.preferredProvider && (
+            <p>Choose {s.preferredProvider} below to use your saved key.</p>
           )}
-          {s.models
-            .filter((m) => m.id.startsWith(provider + "/"))
-            .map((m) => (
-              <button
-                className="file"
-                key={m.id}
-                onClick={() => set({ ...config, model: m.id })}
-              >
-                {m.id} {m.context && "· " + m.context}{" "}
-                {m.capabilities?.join(", ")}
-              </button>
-            ))}
-          {field("model", "Default model · Provider/model-id", "text")}
+          <Connection
+            preferred={s.preferredProvider}
+            config={config}
+            set={set}
+            save={apply}
+          />
           <details>
             <summary>Workflow overrides</summary>
             {["Ask", "Plan", "Agent", "Complete", "Debug"].map((key) => (
@@ -1371,7 +2154,7 @@ function Tools() {
           </button>
           <div className="list">
             {s.files
-              .filter((name) => name.includes(filter))
+              .filter((name) => !kind(name) && name.includes(filter))
               .map((name) => (
                 <label key={name}>
                   <input

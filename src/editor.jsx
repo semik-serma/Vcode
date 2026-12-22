@@ -1,3 +1,4 @@
+import { registerInline } from "./inline";
 import React, { useEffect, useRef } from "react";
 import * as monaco from "monaco-editor";
 import editorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
@@ -28,10 +29,10 @@ monaco.editor.defineTheme("vcode", {
     { token: "string", foreground: "a0d6a4" },
   ],
   colors: {
-    "editor.background": "#121518",
-    "editor.lineHighlightBackground": "#191e23",
-    "editorLineNumber.foreground": "#59636b",
-    "editorCursor.foreground": "#69e1bc",
+    "editor.background": "#111217",
+    "editor.lineHighlightBackground": "#191b24",
+    "editorLineNumber.foreground": "#788198",
+    "editorCursor.foreground": "#b5a4ff",
   },
 });
 const options = {
@@ -64,91 +65,92 @@ export function Diff({ before, after }) {
   }, [before, after]);
   return <div className="diff" ref={ref} />;
 }
-export function Editor({ doc, onChange, save, diagnostics, complete, config }) {
+
+export function Editor({
+  doc,
+  onChange,
+  save,
+  diagnostics,
+  config,
+  report,
+  account,
+  related,
+  position,
+}) {
   const ref = useRef();
   useEffect(() => {
-    const model = monaco.editor.createModel(
-      doc.content,
-      undefined,
-      monaco.Uri.from({ scheme: "inmemory", path: "/" + doc.name }),
-    );
-    const editor = monaco.editor.create(ref.current, { ...options, model });
+    if (!doc.model || doc.model.isDisposed()) {
+      doc.model = monaco.editor.createModel(
+        doc.content,
+        undefined,
+        monaco.Uri.from({ scheme: "inmemory", path: "/" + doc.name }),
+      );
+    }
+    const model = doc.model;
+    const editor = monaco.editor.create(ref.current, {
+      ...options,
+      model,
+      autoIndent: "full",
+      bracketPairColorization: { enabled: true },
+      guides: { bracketPairs: "active" },
+      inlineSuggest: {
+        enabled: config.autocomplete,
+        suppressSuggestions: true,
+      },
+    });
     doc.editor = editor;
+    if (doc.readOnly)
+      editor.updateOptions({
+        readOnly: true,
+        renderWhitespace: "none",
+        folding: false,
+      });
+    if (doc.viewState) editor.restoreViewState(doc.viewState);
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, save);
-    editor.addCommand(
-      monaco.KeyMod.CtrlCmd | monaco.KeyCode.RightArrow,
-      () =>
-        editor.trigger(
-          "keyboard",
-          "editor.action.inlineSuggest.acceptNextWord",
-          {},
-        ),
-      "inlineSuggestionVisible",
+    editor.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.Backslash, () =>
+      editor.trigger("keyboard", "editor.action.inlineSuggest.trigger", {
+        explicit: true,
+      }),
     );
-    editor.onDidChangeModelContent(() => onChange(model.getValue()));
+    editor.onDidChangeModelContent(() =>
+      onChange(model.getValue(undefined, true)),
+    );
     editor.onDidChangeCursorSelection(() => {
       doc.selection = model.getValueInRange(editor.getSelection());
+      position(editor.getPosition(), model.getLanguageId());
     });
-    const markers = monaco.editor.onDidChangeMarkers(() =>
-      diagnostics(monaco.editor.getModelMarkers({ resource: model.uri })),
-    );
+    position(editor.getPosition(), model.getLanguageId());
+    const markers = monaco.editor.onDidChangeMarkers((resources) => {
+      if (resources.some((uri) => uri.toString() === model.uri.toString()))
+        diagnostics(monaco.editor.getModelMarkers({ resource: model.uri }));
+    });
     if (doc.line) {
-      editor.revealLineInCenter(doc.line);
+      const line = Math.min(doc.line, model.getLineCount());
+      editor.revealLineInCenter(line);
       editor.setSelection(
-        new monaco.Range(
-          doc.line,
-          1,
-          doc.line,
-          model.getLineMaxColumn(doc.line),
-        ),
+        new monaco.Range(line, 1, line, model.getLineMaxColumn(line)),
       );
+      doc.line = null;
     }
     return () => {
       markers.dispose();
+      doc.viewState = editor.saveViewState();
       editor.dispose();
-      model.dispose();
+      if (doc.closed) model.dispose();
       delete doc.editor;
     };
   }, [doc]);
   useEffect(() => {
-    if (!config.autocomplete) return;
-    const cache = new Map();
-    const provider = monaco.languages.registerInlineCompletionsProvider("*", {
-      async provideInlineCompletions(model, pos, context, token) {
-        if (
-          model !== doc.editor?.getModel() ||
-          config.disabledLanguages
-            .split(",")
-            .map((s) => s.trim())
-            .includes(model.getLanguageId())
-        )
-          return;
-        const code = model.getValue(),
-          offset = model.getOffsetAt(pos);
-        const prompt =
-          doc.name +
-          " (" +
-          model.getLanguageId() +
-          ")\n" +
-          code.slice(Math.max(0, offset - 2500), offset) +
-          "<CURSOR>" +
-          code.slice(offset, offset + 600);
-        await new Promise((resolve) => setTimeout(resolve, config.delay));
-        if (token.isCancellationRequested) return;
-        const result = cache.get(prompt) || (await complete(prompt, token));
-        if (token.isCancellationRequested || !result) return;
-        cache.set(prompt, result);
-        if (cache.size > 16) cache.delete(cache.keys().next().value);
-        const insertText = config.multiline ? result : result.split("\n")[0];
-        if (!insertText || code.slice(offset).startsWith(insertText)) return;
-        return {
-          items: [{ insertText, range: monaco.Range.fromPositions(pos) }],
-        };
+    doc.editor.updateOptions({
+      fontSize: config.fontSize,
+      inlineSuggest: {
+        enabled: config.autocomplete,
+        suppressSuggestions: true,
       },
-      disposeInlineCompletions() {},
-      freeInlineCompletions() {},
     });
-    return () => provider.dispose();
+    monaco.editor.setTheme(config.theme === "Graphite" ? "vs-dark" : "vcode");
+    if (config.autocomplete && !doc.readOnly)
+      return registerInline(doc, config, related, report, account);
   }, [config, doc]);
   return <div className="edit" ref={ref} />;
 }

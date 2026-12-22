@@ -1,3 +1,19 @@
+const { readStream } = require("./stream.cjs");
+function redact(value) {
+  return value
+    .replace(
+      /-----BEGIN [\w ]*PRIVATE KEY-----[\s\S]*?-----END [\w ]*PRIVATE KEY-----/g,
+      "[private key removed]",
+    )
+    .replace(
+      /(?:sk-[\w-]{14,}|AIza[\w-]{25,}|gh[pousr]_\w{16,}|github_pat_\w+|AKIA[A-Z0-9]{16}|nvapi-[\w-]{12,}|Bearer\s+[\w.=-]{6,})/gi,
+      "[key removed]",
+    )
+    .replace(
+      /((?:api[_-]?key|password|access[_-]?token|client[_-]?secret|authorization)\\?["']?\s*[:=]\s*\\?["']?)[^\s"'\\,;\x60]{4,}/gi,
+      "$1[redacted]",
+    );
+}
 const clouds = {
   OpenAI: ["https://api.openai.com/v1", "OPENAI_API_KEY"],
   OpenRouter: ["https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"],
@@ -20,6 +36,11 @@ const defaults = {
   memory: false,
   automatic: true,
   autocomplete: false,
+  ollamaFim: false,
+  stream: true,
+  autosave: false,
+  fontSize: 14,
+  theme: "Midnight",
   delay: 650,
   length: 128,
   multiline: true,
@@ -55,10 +76,15 @@ function endpoint(config, provider, keys) {
   }
   if (config.localOnly) throw Error("Local Only blocks cloud providers");
   if (!Object.hasOwn(clouds, provider)) throw Error("Unknown provider");
-  const [url, variable] = clouds[provider];
-  const key = keys?.read(provider) || process.env[variable];
-  if (!key) throw Error("Add your " + provider + " key in API keys");
-  return [url, key];
+  const [url, key] = clouds[provider];
+  const secret = keys
+    ? keys.read(provider) || process.env[key]?.trim()
+    : require("./keys.cjs").get(provider);
+  if (!secret)
+    throw Error(
+      "Add your " + provider + " API key in AI providers or set " + key,
+    );
+  return [url, secret];
 }
 function route(config, mode, keys) {
   const selected = config.models[mode] || config.model;
@@ -68,7 +94,7 @@ function route(config, mode, keys) {
   const [url, key] = endpoint(config, provider, keys);
   return { provider, model, url, key, selected };
 }
-async function request(url, key, signal, body) {
+async function request(url, key, signal, body, onDelta) {
   const response = await fetch(url, {
     method: body ? "POST" : "GET",
     redirect: "error",
@@ -79,26 +105,49 @@ async function request(url, key, signal, body) {
     },
     body: body && JSON.stringify(body),
   });
-  if (!response.ok)
+  if (response.status === 401)
+    throw Error("Key rejected (401). Check the provider and API key.");
+  if (response.status === 403)
+    throw Error("Access denied (403). Check key permissions and model access.");
+  if (response.status === 429) {
+    const retry = Number(response.headers?.get("retry-after"));
     throw Error(
-      "Provider returned HTTP " + response.status + " " + response.statusText,
+      "Request limit or quota reached (429). " +
+        (retry > 0
+          ? "Retry in " + retry + " seconds."
+          : "Check your provider account."),
     );
-  return response.json();
+  }
+  if (!response.ok) throw Error("Provider returned HTTP " + response.status);
+  if (response.headers?.get("content-type")?.includes("text/event-stream"))
+    return readStream(response, onDelta);
+  try {
+    return await response.json();
+  } catch {
+    throw Error("Invalid JSON from provider");
+  }
 }
 async function discover(config, provider, signal, keys) {
   const [url, key] = endpoint(config, provider, keys);
   const result = await request(url + "/models", key, signal);
-  return result.data.map((m) => ({
-    id: provider + "/" + m.id,
-    context: m.context_length,
-    capabilities: m.architecture?.input_modalities,
-    pricing: m.pricing,
-  }));
+  if (!Array.isArray(result.data))
+    throw Error("Cannot list models. Enter a model ID manually.");
+  return result.data
+    .filter((m) => typeof m?.id === "string")
+    .map((m) => ({
+      id:
+        provider +
+        "/" +
+        (provider === "Gemini" ? m.id.replace(/^models\//, "") : m.id),
+      context: m.context_length,
+      capabilities: m.architecture?.input_modalities,
+      pricing: m.pricing,
+    }));
 }
 class Ledger {
   constructor(workspace, keys) {
-    this.ws = workspace;
     this.keys = keys;
+    this.ws = workspace;
     this.reserved = new Map();
   }
   async complete(run, messages) {
@@ -108,6 +157,10 @@ class Ledger {
       mode,
       this.keys,
     );
+    messages = messages.map(({ role, content }) => ({
+      role,
+      content: redact(key ? content.replaceAll(key, "[key removed]") : content),
+    }));
     const limit = mode === "Complete" ? config.length : config.output;
     const input =
       Buffer.byteLength(JSON.stringify(messages)) + messages.length * 16;
@@ -160,16 +213,53 @@ class Ledger {
     let data;
     try {
       signal.throwIfAborted();
-      data = await request(url + "/chat/completions", key, signal, {
-        model,
-        messages,
-        max_tokens: limit,
-        temperature: config.temperature,
-      });
+      if (run.fim && provider === "Local") {
+        if (new URL(url).pathname !== "/v1")
+          throw Error("Ollama completion requires the /v1 server URL");
+        const result = await request(
+          new URL("/api/generate", url),
+          null,
+          signal,
+          {
+            model,
+            ...run.fim,
+            stream: false,
+            options: { num_predict: limit, temperature: config.temperature },
+          },
+        );
+        data = {
+          choices: [{ message: { content: result.response } }],
+          usage: {
+            prompt_tokens: result.prompt_eval_count,
+            completion_tokens: result.eval_count,
+          },
+        };
+      } else
+        data = await request(
+          url + "/chat/completions",
+          key,
+          signal,
+          {
+            model,
+            messages,
+            ...(run.onDelta && config.stream
+              ? {
+                  stream: true,
+                  ...(provider === "OpenAI"
+                    ? { stream_options: { include_usage: true } }
+                    : {}),
+                }
+              : {}),
+            ...(provider === "OpenAI"
+              ? { max_completion_tokens: limit }
+              : { max_tokens: limit, temperature: config.temperature }),
+          },
+          run.onDelta,
+        );
       const answer = data.choices?.[0]?.message?.content;
       if (typeof answer !== "string" || !answer.trim())
         throw Error("Empty model response");
-      if (data.choices[0].finish_reason === "length")
+      if (mode !== "Complete" && data.choices[0].finish_reason === "length")
         throw Error("Incomplete response. Increase output limit.");
       return answer;
     } catch (error) {
@@ -205,4 +295,12 @@ class Ledger {
     }
   }
 }
-module.exports = { clouds, defaults, route, endpoint, discover, Ledger };
+module.exports = {
+  clouds,
+  defaults,
+  route,
+  endpoint,
+  discover,
+  Ledger,
+  redact,
+};

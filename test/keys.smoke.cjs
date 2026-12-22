@@ -10,9 +10,9 @@ module.exports = async function checkKeys(contents, keys) {
     throw Error("API keys UI timeout for " + condition);
   };
   await wait(
-    "document.querySelector('.top button:last-child')?.textContent.includes('API keys')",
+    "document.querySelector('.top .keys')?.textContent.includes('API keys')",
   );
-  await run("document.querySelector('.top button:last-child').click()");
+  await run("document.querySelector('.top .keys').click()");
   await wait(
     "!!document.querySelector('#provider-api-key[type=password]:enabled')",
   );
