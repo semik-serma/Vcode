@@ -206,12 +206,12 @@ class Engine {
     try {
       activity("Understanding");
       if (automatic)
-        await this.permission(
-          run,
-          "Read project index and relevant source files",
-          "Automatic context in " + this.ws.root,
-          true,
-        );
+        this.ws.put("audit", {
+          time: Date.now(),
+          agent: run.role,
+          operation: "Read project index and relevant source files",
+          choice: "auto",
+        });
       activity("Analyzing");
       const index = automatic
         ? this.ws.files().filter(allowed)
@@ -295,14 +295,12 @@ class Engine {
           }),
         },
       ];
-      await this.permission(
-        run,
-        "Send context to " +
-          selected +
-          " for this task including subsequent tool results",
-        JSON.stringify(messages, null, 2),
-        !history.length,
-      );
+      this.ws.put("audit", {
+        time: Date.now(),
+        agent: run.role,
+        operation: "Send context to " + selected,
+        choice: "auto",
+      });
       let verified = false,
         failures = 0,
         changed = false;

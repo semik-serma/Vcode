@@ -8,7 +8,7 @@ const hash = (value) =>
 const blocked =
   /^(?:\.git|\.svn|node_modules|\.vscode|\.idea|dist|build|coverage|\.next|\.vcodeignore|\.env.*|\.npmrc|\.netrc|\.ssh|\.aws|\.codex|\.github|id_rsa.*|id_ed25519.*|.*(?:secret|credential).*|.*\.(?:pem|key|pfx|sqlite|db|exe|dll|lnk))$/i;
 function textEncoding(name, bytes) {
-  if (/\.txt$/i.test(name) && bytes.length >= 2) {
+  if (bytes.length >= 2) {
     if (bytes.readUInt16BE() === 0xfffe) return "utf-16le";
     if (bytes.readUInt16BE() === 0xfeff) return "utf-16be";
   }
@@ -119,7 +119,9 @@ class Workspace {
   createFolder(name) {
     const target = this.resolve(name);
     if (this.rules().ignores(name + "/")) throw Error("Ignored path");
-    fs.mkdirSync(target);
+    if (fs.existsSync(target))
+      throw Error("A file or folder already exists at this location");
+    fs.mkdirSync(target, { recursive: true });
   }
   rename(name, destination) {
     const source = this.resolve(name);
@@ -133,14 +135,26 @@ class Workspace {
     fs.renameSync(source, target);
   }
   async search(query, signal) {
+    const options = query && typeof query === "object" ? query : {};
+    if (typeof query === "object") query = options.text;
     if (typeof query !== "string" || query.length > 200 || !query.trim())
       throw Error("Enter 1–200 characters");
+    const exact = options.matchCase !== false;
+    const needle = exact ? query : query.toLowerCase();
+    const pathFilter = typeof options.path === "string" ? options.path.slice(0, 200).toLowerCase() : "";
     const matches = [];
     let scanned = 0;
     for (const name of this.files()) {
       if (scanned++ % 20 === 0)
         await new Promise((resolve) => setImmediate(resolve));
       signal.throwIfAborted();
+      if (!name.toLowerCase().includes(pathFilter)) continue;
+      if (options.namesOnly === true) {
+        if ((exact ? name : name.toLowerCase()).includes(needle))
+          matches.push({ name });
+        if (matches.length === 250) break;
+        continue;
+      }
       if (/\.(png|jpe?g|gif|pdf|bmp|webp|avif)$/i.test(name)) continue;
       let content;
       try {
@@ -151,7 +165,7 @@ class Workspace {
       if (!content) continue;
       const lines = content.split("\n");
       for (const [index, line] of lines.entries()) {
-        const column = line.indexOf(query);
+        const column = (exact ? line : line.toLowerCase()).indexOf(needle);
         if (column < 0) continue;
         matches.push({
           name,
@@ -165,26 +179,77 @@ class Workspace {
     return matches;
   }
   previewBytes(name) {
-    if (!/\.(pdf|png|jpe?g|gif|webp|bmp|avif)$/i.test(name))
+    if (
+      !/\.(pdf|png|jpe?g|gif|webp|bmp|avif|ico|svg|tiff?|mp3|wav|ogg|m4a|aac|flac|opus|mp4|webm|mov|ogv|mkv)$/i.test(
+        name,
+      )
+    )
       throw Error("Unsupported preview format");
     const file = this.resolve(name);
     const stat = fs.statSync(file);
-    if (!stat.isFile() || stat.size > 32 * 1024 * 1024)
-      throw Error("Preview supports files up to 32 MiB");
+    if (!stat.isFile() || stat.size > 64 * 1024 * 1024)
+      throw Error("Preview supports files up to 64 MiB");
     return fs.readFileSync(file);
+  }
+  binarySlice(
+    name,
+    offset = 0,
+    length = 65536,
+    reason = "Binary or non-UTF-8 content",
+  ) {
+    const file = this.resolve(name);
+    const stat = fs.statSync(file);
+    if (!stat.isFile()) throw Error("Not a regular file");
+    const safeOffset = Math.max(0, Math.min(Number(offset) || 0, stat.size));
+    const safeLength = Math.max(
+      1,
+      Math.min(Number(length) || 65536, 256 * 1024),
+    );
+    const count = Math.max(0, Math.min(safeLength, stat.size - safeOffset));
+    const buffer = Buffer.alloc(count);
+    if (count > 0) {
+      const fd = fs.openSync(file, "r");
+      try {
+        fs.readSync(fd, buffer, 0, count, safeOffset);
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
+    return {
+      kind: "binary",
+      name,
+      size: stat.size,
+      offset: safeOffset,
+      length: count,
+      encoding: "BINARY",
+      readOnly: true,
+      bytes: buffer,
+      truncated: safeOffset + count < stat.size,
+      reason,
+      text: null,
+    };
   }
   openDocument(name) {
     const file = this.resolve(name);
     const info = fs.statSync(file, { throwIfNoEntry: false });
     if (!info) return { text: null, encoding: "UTF-8", readOnly: false };
-    if (!info.isFile() || info.size > 8 * 1024 * 1024)
-      throw Error("Text preview supports files up to 8 MiB");
+    if (!info.isFile()) throw Error("Not a regular file");
+    if (info.size > 8 * 1024 * 1024)
+      return this.binarySlice(name, 0, 65536, "Large file (> 8 MiB)");
     const bytes = fs.readFileSync(file);
-    return {
-      text: this.decode(name, bytes),
-      encoding: textEncoding(name, bytes).toUpperCase(),
-      readOnly: bytes.length > 1024 * 1024,
-    };
+    try {
+      const text = this.decode(name, bytes);
+      const encoding = textEncoding(name, bytes).toUpperCase();
+      return {
+        text,
+        encoding,
+        readOnly:
+          bytes.length > 1024 * 1024 ||
+          (encoding !== "UTF-8" && !/\.txt$/i.test(name)),
+      };
+    } catch {
+      return this.binarySlice(name, 0, 65536, "Binary or non-UTF-8 content");
+    }
   }
   read(name) {
     const file = this.resolve(name);

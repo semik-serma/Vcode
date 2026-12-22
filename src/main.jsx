@@ -1,9 +1,12 @@
 import { Title, Welcome, Palette, WorkspaceSide, ResizeBar } from "./workbench";
-import { Columns2, FolderPlus, GitBranch } from "lucide-react";
+import { Columns2, FolderPlus, GitBranch, Maximize2, Minimize2, Music, Video } from "lucide-react";
 const ConsolePanel = React.lazy(() =>
   import("./Terminal").then((m) => ({ default: m.ConsolePanel })),
 );
 import { KeySettings } from "./provider-keys";
+import { Extensions } from "./Extensions";
+import { startDebug } from "./debug";
+import { Bot, Blocks, ChevronsDownUp, ChevronsUpDown, Play } from "lucide-react";
 import React, { useState, useEffect, useRef } from "react";
 import { Connection } from "./Connection";
 
@@ -61,9 +64,13 @@ import { Preview } from "./Preview";
 const kind = (name) =>
   /\.pdf$/i.test(name)
     ? "pdf"
-    : /\.(jpe?g|png|webp|gif|avif|bmp)$/i.test(name)
+    : /\.(jpe?g|png|webp|gif|avif|bmp|ico|tiff?)$/i.test(name)
       ? "image"
-      : null;
+      : /\.(mp3|wav|ogg|m4a|aac|flac|opus)$/i.test(name)
+        ? "audio"
+        : /\.(mp4|webm|mov|ogv|mkv)$/i.test(name)
+          ? "video"
+          : null;
 const projectName = () =>
   s.root?.split(/[\\/]/).filter(Boolean).pop() || s.root;
 function Mark({ name }) {
@@ -71,11 +78,15 @@ function Mark({ name }) {
   const G =
     type === "image"
       ? Image
-      : type === "json"
-        ? Braces
-        : ["txt", "md", "pdf"].includes(type)
-          ? FileText
-          : FileCode2;
+      : type === "audio"
+        ? Music
+        : type === "video"
+          ? Video
+          : type === "json"
+            ? Braces
+            : ["txt", "md", "pdf", "rst", "log"].includes(type)
+              ? FileText
+              : FileCode2;
   return (
     <G
       size={14}
@@ -83,6 +94,8 @@ function Mark({ name }) {
         color:
           {
             image: "#A074C4",
+            audio: "#4EC9B0",
+            video: "#D16969",
             pdf: "#F14C4C",
             txt: "#CCCCCC",
             md: "#519ABA",
@@ -93,17 +106,221 @@ function Mark({ name }) {
             tsx: "#519ABA",
             json: "#CBCB41",
             css: "#569CD6",
+            scss: "#C586C0",
             html: "#E37933",
+            svg: "#E37933",
+            xml: "#E37933",
             jsx: "#519ABA",
+            py: "#519ABA",
+            pyc: "#8B949E",
+            pcy: "#A074C4",
+            rs: "#CE9178",
+            go: "#4EC9B0",
+            java: "#CC6633",
+            kt: "#A074C4",
+            c: "#519ABA",
+            cpp: "#519ABA",
+            h: "#A074C4",
+            cs: "#6A9955",
+            rb: "#CC3E44",
+            php: "#A074C4",
+            sql: "#E37933",
+            yaml: "#CBCB41",
+            yml: "#CBCB41",
+            toml: "#9C4221",
+            sh: "#6A9955",
+            ps1: "#569CD6",
+            bat: "#6A9955",
+            cmd: "#6A9955",
+            wasm: "#654FF0",
+            bin: "#8B949E",
+            zip: "#D7BA7D",
           }[type] || "#868686",
       }}
     />
   );
 }
-const Tree = React.memo(function Tree({ files, folders, filter, selected }) {
-  const [fold, toggle] = useState(new Set());
+const invalidWinChars = /[\\:*?"<>|]/;
+const reservedWinNames =
+  /^(con|prn|aux|clock\$|nul|lpt[0-9]|com[0-9])(\.(.*?))?$/i;
+function validateResourceName(raw, parent, { existingName, files, folders }) {
+  const value = raw.replace(/\t/g, "").replace(/\/+$/, "");
+  if (!value || /^\s+$/.test(value))
+    return {
+      message: "A file or folder name must be provided.",
+      severity: "error",
+    };
+  if (value.startsWith("/") || value.startsWith("\\"))
+    return {
+      message: "A file or folder name cannot start with a slash.",
+      severity: "error",
+    };
+  const parts = value.split("/").filter((p) => p.length > 0);
+  if (!parts.length)
+    return {
+      message: "A file or folder name must be provided.",
+      severity: "error",
+    };
+  for (const part of parts) {
+    if (
+      part === "." ||
+      part === ".." ||
+      invalidWinChars.test(part) ||
+      reservedWinNames.test(part) ||
+      part.endsWith(".") ||
+      part.length > 255
+    )
+      return {
+        message: `The name "${part.length > 40 ? part.slice(0, 40) + "…" : part}" is not valid as a file or folder name.`,
+        severity: "error",
+      };
+  }
+  const full = (parent ? parent + "/" : "") + parts.join("/");
+  if (full !== existingName) {
+    const lower = full.toLowerCase();
+    const conflict =
+      files.some((f) => f.toLowerCase() === lower) ||
+      folders.some((d) => d.toLowerCase() === lower);
+    if (conflict)
+      return {
+        message: `A file or folder "${parts.join("/")}" already exists at this location. Please choose a different name.`,
+        severity: "error",
+      };
+  }
+  if (parts.some((p) => p !== p.trim()))
+    return {
+      message: "Leading or trailing whitespace detected in file or folder name.",
+      severity: "warning",
+    };
+  return null;
+}
+function InlineTreeInput({ entry, level, files, folders, onCommit, onCancel }) {
+  const [value, setValue] = useState(entry.value || "");
+  const inputRef = useRef(null);
+  const doneRef = useRef(false);
+  const validation = validateResourceName(value, entry.parent, {
+    existingName: entry.target,
+    files,
+    folders,
+  });
+  const isFolder =
+    entry.type === "folder" ||
+    (entry.type === "rename" && entry.isDir) ||
+    (entry.type === "file" && value.endsWith("/"));
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.focus();
+    el.scrollIntoView?.({ block: "nearest" });
+    if (entry.type === "rename" && !entry.isDir) {
+      const dot = value.lastIndexOf(".");
+      if (dot > 0) el.setSelectionRange(0, dot);
+      else el.select();
+    } else if (entry.type === "rename") {
+      el.select();
+    }
+  }, []);
+  function finish(commit) {
+    if (doneRef.current) return;
+    if (!commit || !value.trim()) {
+      doneRef.current = true;
+      onCancel();
+      return;
+    }
+    if (validation?.severity === "error") return;
+    doneRef.current = true;
+    onCommit(value);
+  }
+  return (
+    <div
+      className="treeInputWrap"
+      style={{ paddingLeft: 8 + level * 14 + (isFolder ? 0 : 14) }}
+    >
+      <div className="treeInputRow">
+        {isFolder ? (
+          <>
+            <ChevronRight size={12} className="twistie" />
+            <Folder size={14} className="folderIcon" />
+          </>
+        ) : (
+          <Mark name={value || "file"} />
+        )}
+        <input
+          ref={inputRef}
+          className={
+            "treeInput " +
+            (value && validation
+              ? validation.severity === "error"
+                ? "invalid"
+                : "warning"
+              : "")
+          }
+          value={value}
+          placeholder={
+            entry.type === "folder"
+              ? "Folder name"
+              : entry.type === "rename"
+                ? "New name"
+                : "File name (use / for folders)"
+          }
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              finish(true);
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              finish(false);
+            }
+          }}
+          onBlur={() => {
+            if (!value.trim() || validation?.severity === "error") finish(false);
+            else finish(true);
+          }}
+        />
+      </div>
+      {value && validation && (
+        <div
+          className={
+            "treeValidation " +
+            (validation.severity === "warning" ? "warning" : "error")
+          }
+          role="alert"
+        >
+          {validation.message}
+        </div>
+      )}
+    </div>
+  );
+}
+const Tree = React.memo(function Tree({
+  files,
+  folders,
+  filter,
+  selected,
+  creating,
+  onCommit,
+  onCancel,
+}) {
+  const [fold, toggle] = useState(() => new Set(s.foldAll ? folders : []));
   const [start, scroll] = useState(0);
   const query = filter.toLowerCase();
+  useEffect(() => {
+    if (!creating?.parent) return;
+    setTimeout(() => {
+      toggle((prev) => {
+        const next = new Set(prev);
+        let cur = "";
+        let changed = false;
+        for (const part of creating.parent.split("/").filter(Boolean)) {
+          cur = cur ? cur + "/" + part : part;
+          if (next.delete(cur)) changed = true;
+        }
+        return changed ? next : prev;
+      });
+    }, 0);
+  }, [creating?.parent]);
   const rows = React.useMemo(() => {
     const root = new Map();
     function add(name, folder) {
@@ -118,75 +335,135 @@ const Tree = React.memo(function Tree({ files, folders, filter, selected }) {
     }
     folders.forEach((name) => add(name, true));
     files.forEach((name) => add(name, false));
+    if (creating && creating.type !== "rename" && creating.parent) {
+      add(creating.parent, true);
+    }
     const result = [];
     function visit(items, base = "", level = 0) {
+      const parentKey = base.replace(/\/$/, "");
+      if (
+        creating &&
+        creating.type !== "rename" &&
+        creating.parent === parentKey
+      ) {
+        result.push({
+          key: "__inline__" + creating.type + "_" + parentKey,
+          inline: true,
+          level,
+        });
+      }
       const sorted = [...items].sort(
         ([a, x], [b, y]) => Number(!!y) - Number(!!x) || a.localeCompare(b),
       );
       for (const [label, children] of sorted) {
         const name = base + label;
-        const expanded = !!children && (!fold.has(name) || !!query);
-        result.push({ name, label, dir: !!children, level, expanded });
+        const expanded =
+          !!children &&
+          (!fold.has(name) ||
+            !!query ||
+            creating?.parent === name ||
+            !!creating?.parent?.startsWith(name + "/"));
+        if (creating?.type === "rename" && creating.target === name) {
+          result.push({
+            key: "__rename__" + name,
+            inline: true,
+            level,
+            name,
+          });
+        } else {
+          result.push({ name, label, dir: !!children, level, expanded });
+        }
         if (expanded) visit(children, name + "/", level + 1);
       }
     }
     visit(root);
     return result;
-  }, [files, folders, query, fold]);
+  }, [files, folders, query, fold, creating]);
   const first = Math.max(0, Math.min(start - 5, rows.length - 90));
+  const useWindow = !creating;
+  const visible = useWindow ? rows.slice(first, first + 100) : rows;
   return (
     <div
       className="scroll"
+      onContextMenu={(event) => {
+        if (event.target === event.currentTarget)
+          resourceMenu(event, "", true, true);
+      }}
       onScroll={(event) =>
         scroll(Math.floor(event.currentTarget.scrollTop / 22))
       }
     >
-      <div className="dir">
+      <div
+        className="dir"
+        onClick={() => update({ selectedTree: "" })}
+        onContextMenu={(event) => resourceMenu(event, "", true, true)}
+      >
         <ChevronRight size={12} style={{ transform: "rotate(90deg)" }} />
-        <span>{projectName()}</span>
+        <span title={projectName()}>{projectName()}</span>
         <i />
         <small>{files.length}</small>
       </div>
-      <div style={{ height: rows.length * 22, paddingTop: first * 22 }}>
-        {rows
-          .slice(first, first + 100)
-          .map(({ name, label, dir, level, expanded }) => (
+      <div
+        style={
+          useWindow
+            ? { height: rows.length * 22, paddingTop: first * 22 }
+            : undefined
+        }
+      >
+        {visible.map((row) =>
+          row.inline ? (
+            <InlineTreeInput
+              key={row.key}
+              entry={creating}
+              level={row.level}
+              files={files}
+              folders={folders}
+              onCommit={onCommit}
+              onCancel={onCancel}
+            />
+          ) : (
             <button
-              key={name}
-              title={name}
+              key={row.name}
+              title={row.name}
               style={{
-                paddingLeft: 8 + level * 14 + (dir ? 0 : 14),
-                "--indent-level": level,
+                paddingLeft: 8 + row.level * 14 + (row.dir ? 0 : 14),
+                "--indent-level": row.level,
               }}
               className={
                 "file " +
-                (selected === name ? "active " : "") +
-                (dir ? "folder" : "")
+                (selected === row.name || s.selectedTree === row.name
+                  ? "active "
+                  : "") +
+                (row.dir ? "folder" : "")
               }
-              aria-expanded={dir ? expanded : undefined}
-              onContextMenu={(event) => resourceMenu(event, name, dir)}
+              aria-expanded={row.dir ? row.expanded : undefined}
+              onContextMenu={(event) =>
+                resourceMenu(event, row.name, row.dir)
+              }
               onClick={() => {
-                if (!dir) return edit(name);
+                update({ selectedTree: row.name });
+                if (!row.dir) return edit(row.name);
                 const next = new Set(fold);
-                if (!next.delete(name)) next.add(name);
+                if (!next.delete(row.name)) next.add(row.name);
                 toggle(next);
               }}
             >
-              {dir ? (
+              {row.dir ? (
                 <>
                   <ChevronRight
                     size={12}
                     className="twistie"
-                    style={{ transform: expanded ? "rotate(90deg)" : "" }}
+                    style={{ transform: row.expanded ? "rotate(90deg)" : "" }}
                   />
                   <Folder size={14} className="folderIcon" />
                 </>
               ) : (
-                <Mark name={name} />
+                <Mark name={row.name} />
               )}
-              <span>{label}</span>
+              <span>{row.label}</span>
             </button>
-          ))}
+          ),
+        )}
         {!rows.length && (
           <p className="caption">
             {query ? "No matching files" : "No files yet"}
@@ -202,10 +479,36 @@ function findFile() {
 function promptEntry(title, value, accept) {
   update({ input: { title, value, accept } });
 }
-function promptFolder(parent = "") {
-  promptEntry("New folder · relative path", parent, async (name) => {
-    await call("mkdir", name);
-    await refresh();
+function activeParentFolder() {
+  const ref = s.selectedTree ?? s.doc?.name ?? "";
+  if (!ref) return "";
+  if (s.folders.includes(ref)) return ref;
+  const slash = ref.lastIndexOf("/");
+  return slash >= 0 ? ref.slice(0, slash) : "";
+}
+function startInlineCreate(type, parent) {
+  const resolved = parent !== undefined ? parent.replace(/\/$/, "") : activeParentFolder();
+  layout({
+    side: "Explorer",
+    hideFiles: false,
+    aiOnly: false,
+    explorerFilter: "",
+    creating: { type, parent: resolved, value: "" },
+  });
+}
+function promptFolder(parent) {
+  startInlineCreate("folder", parent);
+}
+function startInlineRename(name, isDir) {
+  const slash = name.lastIndexOf("/");
+  const parent = slash >= 0 ? name.slice(0, slash) : "";
+  const base = slash >= 0 ? name.slice(slash + 1) : name;
+  layout({
+    side: "Explorer",
+    hideFiles: false,
+    aiOnly: false,
+    explorerFilter: "",
+    creating: { type: "rename", parent, target: name, isDir, value: base },
   });
 }
 function closeModel(doc) {
@@ -213,9 +516,14 @@ function closeModel(doc) {
   clearTimeout(doc.timer);
   if (!doc.editor) doc.model?.dispose();
 }
-function resourceMenu(event, name, dir) {
+function resourceMenu(event, name, dir, isRoot = false) {
   event.preventDefault();
-  const prefix = dir ? name + "/" : name.slice(0, name.lastIndexOf("/") + 1);
+  event.stopPropagation();
+  const prefix = isRoot
+    ? ""
+    : dir
+      ? name
+      : name.slice(0, Math.max(0, name.lastIndexOf("/")));
   const affected = () =>
     s.docs.filter(
       (doc) => doc.name === name || doc.name.startsWith(name + "/"),
@@ -237,26 +545,28 @@ function resourceMenu(event, name, dir) {
     await refresh();
     if (destination && !dir) await edit(destination);
   }
-  const actions = [
-    ["New file", () => promptPath(prefix)],
-    ["New folder", () => promptFolder(prefix)],
-    [
-      "Attach to AI",
-      () =>
-        attach(
-          dir ? s.files.filter((file) => file.startsWith(prefix)) : [name],
-        ),
-    ],
-    ["Copy relative path", () => navigator.clipboard.writeText(name)],
-    [
-      "Rename",
-      () =>
-        promptEntry("Rename resource", name, (destination) =>
-          mutate("rename", destination),
-        ),
-    ],
-    ["Move to trash", () => mutate("trash")],
-  ];
+  const actions = isRoot
+    ? [
+        ["New file", () => startInlineCreate("file", "")],
+        ["New folder", () => startInlineCreate("folder", "")],
+        ["Refresh", reloadChanged],
+      ]
+    : [
+        ["New file", () => startInlineCreate("file", prefix)],
+        ["New folder", () => startInlineCreate("folder", prefix)],
+        [
+          "Attach to AI",
+          () =>
+            attach(
+              dir
+                ? s.files.filter((file) => file.startsWith(name + "/"))
+                : [name],
+            ),
+        ],
+        ["Copy relative path", () => navigator.clipboard.writeText(name)],
+        ["Rename", () => startInlineRename(name, dir)],
+        ["Move to trash", () => mutate("trash")],
+      ];
   update({
     menu: {
       x: Math.min(event.clientX, innerWidth - 210),
@@ -278,6 +588,7 @@ function persist() {
       bottom: s.bottom,
       hideFiles: s.hideFiles,
       showChat: s.showChat,
+      aiOnly: s.aiOnly,
       tabs: s.docs
         .filter((d) => d.kind || d.before !== null)
         .map((d) => d.name),
@@ -321,6 +632,10 @@ const empty = () => ({
   models: [],
   error: "",
   showChat: true,
+  aiOnly: false,
+  creating: null,
+  selectedTree: null,
+  explorerFilter: "",
   zoom: Number(localStorage.getItem("vcode.zoom")) || 0,
 });
 let s = empty();
@@ -407,26 +722,40 @@ async function edit(name, line) {
   if (!doc) {
     const type = kind(name);
     const data = await call(type ? "previewBytes" : "document", name);
-    const before = type ? null : data.text;
     if (current !== s) return;
     if (s.docs.some((d) => d.name === name)) return edit(name, line);
-    doc = type
-      ? { name, kind: type, bytes: data }
-      : {
-          name,
-          before,
-          encoding: data.encoding,
-          readOnly: data.readOnly,
-          content: before ?? "",
-          dirty: before === null,
-        };
+    if (type) {
+      doc = { name, kind: type, bytes: data };
+    } else if (data?.kind === "binary") {
+      doc = {
+        name,
+        kind: "binary",
+        bytes: data.bytes,
+        size: data.size,
+        offset: data.offset,
+        truncated: data.truncated,
+        reason: data.reason,
+        encoding: data.encoding,
+        readOnly: true,
+      };
+    } else {
+      const before = data.text;
+      doc = {
+        name,
+        before,
+        encoding: data.encoding,
+        readOnly: data.readOnly,
+        content: before ?? "",
+        dirty: before === null,
+      };
+    }
     s.docs.push(doc);
   }
   if (doc === s.split) {
     s.split = null;
   }
   doc.line = line;
-  layout({ doc, panel: null, inlineStatus: null });
+  layout({ doc, panel: null, inlineStatus: null, aiOnly: false, selectedTree: name });
   if (line && doc.editor) {
     doc.editor.revealLineInCenter(line);
     doc.editor.setSelection({
@@ -685,7 +1014,55 @@ function Permission({ item }) {
   );
 }
 function Explorer() {
-  const [filter, set] = useState("");
+  const filter = s.explorerFilter || "";
+  async function commitInline(raw) {
+    const entry = s.creating;
+    if (!entry) return;
+    const cleaned = raw.replace(/\t/g, "").trim();
+    const isTrailingSlash = cleaned.endsWith("/");
+    const parts = cleaned
+      .replace(/\/+$/, "")
+      .split("/")
+      .filter((p) => p.length > 0);
+    const relative = parts.join("/");
+    const full = (entry.parent ? entry.parent + "/" : "") + relative;
+    update({ creating: null });
+    if (!relative) return;
+    try {
+      if (entry.type === "rename") {
+        if (full === entry.target) return;
+        const docs = s.docs.filter(
+          (d) =>
+            d.name === entry.target || d.name.startsWith(entry.target + "/"),
+        );
+        if (docs.some((d) => d.dirty))
+          throw Error("Save or close modified files first");
+        await call("rename", { name: entry.target, destination: full });
+        for (const doc of docs) closeDoc(doc);
+        s.context = s.context.filter(
+          (f) => f !== entry.target && !f.startsWith(entry.target + "/"),
+        );
+        await refresh();
+        update({ selectedTree: full });
+        if (!entry.isDir) await edit(full);
+      } else if (entry.type === "folder" || isTrailingSlash) {
+        await call("mkdir", full);
+        await refresh();
+        update({ selectedTree: full });
+      } else {
+        await call("save", {
+          name: full,
+          before: null,
+          content: "",
+          title: "Create file",
+        });
+        await refresh();
+        await edit(full);
+      }
+    } catch (error) {
+      fail(error);
+    }
+  }
   return (
     <aside>
       <header>
@@ -694,47 +1071,40 @@ function Explorer() {
         <Icon
           icon={Plus}
           label="New file"
-          onClick={() => {
-            const name = promptPath();
-            if (name) edit(name);
-          }}
+          onClick={() => startInlineCreate("file")}
         />
         <Icon
           icon={FolderPlus}
           label="New folder"
-          onClick={() => promptFolder()}
+          onClick={() => startInlineCreate("folder")}
         />
         <Icon icon={RefreshCw} label="Refresh files" onClick={reloadChanged} />
+        <Icon icon={ChevronsDownUp} label="Collapse all folders" onClick={() => foldTree(true)} />
+        <Icon icon={ChevronsUpDown} label="Expand all folders" onClick={() => foldTree(false)} />
       </header>
       <div className="filter">
         <Search size={14} />
         <input
           placeholder="Find a file"
           value={filter}
-          onChange={(e) => set(e.target.value)}
+          onChange={(e) => update({ explorerFilter: e.target.value })}
         />
       </div>
       <Tree
-        key={s.root}
+        key={s.root + ":" + (s.treeVersion || 0)}
         filter={filter}
         selected={s.doc?.name}
         files={s.files}
         folders={s.folders}
+        creating={s.creating}
+        onCommit={commitInline}
+        onCancel={() => update({ creating: null })}
       />
     </aside>
   );
 }
-function promptPath(parent = "") {
-  promptEntry("New file · relative path", parent, async (name) => {
-    await call("save", {
-      name,
-      before: null,
-      content: "",
-      title: "Create file",
-    });
-    await refresh();
-    await edit(name);
-  });
+function promptPath(parent) {
+  startInlineCreate("file", parent);
 }
 function InputPanel() {
   const { title, accept, value } = s.input;
@@ -927,7 +1297,7 @@ function Chat() {
     "docs",
   ];
   return (
-    <section className="chat">
+    <section className={"chat" + (s.aiOnly ? " aiOnly" : "")}>
       <header>
         <Sparkles size={16} /> VCODE AI
         <select
@@ -949,6 +1319,12 @@ function Chat() {
           <option>Simple chat</option>
         </select>
         <i />
+        <Icon
+          icon={s.aiOnly ? Minimize2 : Maximize2}
+          label={s.aiOnly ? "Show files & editor" : "AI-only mode"}
+          active={s.aiOnly}
+          onClick={() => layout({ aiOnly: !s.aiOnly, showChat: true })}
+        />
         <Icon
           icon={Plus}
           label="Clear conversation"
@@ -1166,7 +1542,11 @@ function focusAI() {
   );
 }
 function sidebar(side) {
-  layout({ side, hideFiles: s.side === side && !s.hideFiles });
+  layout({
+    side,
+    hideFiles: !s.aiOnly && s.side === side && !s.hideFiles,
+    aiOnly: false,
+  });
 }
 function split() {
   if (s.split) return layout({ split: null });
@@ -1174,6 +1554,89 @@ function split() {
   if (!other)
     return update({ error: "Open a second file to split the editor." });
   layout({ split: other });
+}
+function foldTree(foldAll) {
+  layout({ side: "Explorer", hideFiles: false, aiOnly: false, foldAll,
+    explorerFilter: "", creating: null, treeVersion: (s.treeVersion || 0) + 1 });
+}
+function closeTabs(keep) {
+  const docs = s.docs.filter(d => d !== keep);
+  if (docs.some(d => d.saving)) return fail(Error("Wait for saving to finish."));
+  const dirty = docs.filter(d => d.dirty);
+  if (dirty.length && !confirm("Discard unsaved changes in " + dirty.map(d => d.name).join(", ") + "?")) return;
+  for (const doc of docs) {
+    doc.dirty = false;
+    closeDoc(doc);
+  }
+}
+function debugFile() {
+  startDebug(s.doc, update, fail);
+}
+function GitHubPanel({ config, apply }) {
+  const [account, setAccount] = useState({models:[]});
+  const [busy, pending] = useState("check");
+  const [error, report] = useState("");
+  const [model, select] = useState(config.model);
+  const [inline, enable] = useState(config.autocomplete);
+  const [completion, choose] = useState(config.models.Complete || "");
+  const valid = id => account.models.some(m => m.id === id && m.policy !== "disabled");
+  async function load(action) {
+    pending(action);
+    report("");
+    try {
+      const result = await call("copilotCatalog", action);
+      setAccount(result);
+      if (result.signedIn && !result.models.length)
+        report("No Copilot models returned. Check your plan and organization policy.");
+    } catch (err) {
+      setAccount({models:[]});
+      report(err.message);
+    } finally { pending(""); }
+  }
+  useEffect(() => { load("check"); }, []);
+  async function useModels() {
+    const models = {...config.models};
+    for (const mode of ["Agent","Ask","Plan","Debug"]) delete models[mode];
+    if (inline && valid(completion)) models.Complete = completion;
+    else delete models.Complete;
+    pending("save");
+    try {
+      if (await apply(true, {...config, model, models, autocomplete:inline, localOnly:false}) !== false)
+        layout({showChat:true});
+    } catch (err) { report(err.message); }
+    finally { pending(""); }
+  }
+  const options = account.models.map(m =>
+    <option key={m.id} value={m.id} disabled={m.policy === "disabled"}>
+      {m.name}{m.policy === "disabled" ? " (disabled by policy)" : ""}
+    </option>);
+  return <>
+    <div className="row">
+      <strong>{account.signedIn ? account.login || "Signed in" : "GitHub account"}</strong>
+      <i />
+      <button disabled={!!busy} onClick={() => load("login")}>
+        {account.signedIn ? "Switch account" : "Sign in with GitHub"}
+      </button>
+      <button disabled={!!busy} onClick={() => load("refresh")}>Refresh models</button>
+    </div>
+    {busy && <p role="status">{busy === "login" ? "Finish sign-in in your browser. Models will load automatically." : busy === "save" ? "Saving…" : "Checking account and available models…"}</p>}
+    {error && <p role="alert" className="warn">{error}</p>}
+    {account.signedIn && <>
+      <label>Chat and agent
+        <select disabled={!!busy} value={valid(model) ? model : ""} onChange={e => select(e.target.value)}>
+          <option disabled value="">Choose a Copilot model</option>{options}
+        </select>
+      </label>
+      <label><input type="checkbox" checked={inline} onChange={e => enable(e.target.checked)}/>Enable inline suggestions</label>
+      {inline && <label>Inline model
+        <select value={valid(completion) ? completion : ""} onChange={e => choose(e.target.value)}>
+          <option value="">Same as chat</option>{options}
+        </select>
+      </label>}
+      <p>This enables cloud access and replaces this workspace’s model overrides. Inline requests share nearby code and may use your Copilot allowance.</p>
+      <button className="primary" disabled={!!busy || !valid(model)} onClick={useModels}>Use in Vcode</button>
+    </>}
+  </>;
 }
 function commands() {
   const zoomActions = [
@@ -1195,6 +1658,13 @@ function commands() {
   if (!s.root) return actions;
   return [
     ...actions,
+    { group: "View", label: "GitHub Copilot", run: () => show("GitHub Copilot") },
+    { group: "View", label: "Extensions", shortcut: "Ctrl Shift X", run: () => show("Extensions") },
+    { group: "View", label: "Collapse all folders", run: () => foldTree(true) },
+    { group: "View", label: "Expand all folders", run: () => foldTree(false) },
+    { group: "File", label: "Close all editors", shortcut: "Ctrl Shift W", run: () => closeTabs() },
+    { group: "File", label: "Close other editors", run: () => closeTabs(s.doc) },
+    { group: "Terminal", label: "Debug active JavaScript file", shortcut: "F5", run: debugFile },
     {
       group: "File",
       label: "New file",
@@ -1240,7 +1710,14 @@ function commands() {
       group: "View",
       label: "Toggle assistant",
       layout: 2,
-      run: () => layout({ showChat: !s.showChat }),
+      run: () => layout({ showChat: !s.showChat, aiOnly: false }),
+    },
+    {
+      group: "View",
+      label: s.aiOnly ? "Show files & editor" : "AI-only mode",
+      layout: 3,
+      shortcut: "Ctrl Shift L",
+      run: () => layout({ aiOnly: !s.aiOnly, showChat: true }),
     },
     { group: "View", label: "Split editor", run: split },
     { group: "View", label: "AI providers", run: () => show("Models & usage") },
@@ -1327,7 +1804,27 @@ function Pane({ doc, secondary }) {
         />
       </header>
       {doc.kind ? (
-        <Preview key={doc.name} doc={doc} />
+        <Preview
+          key={doc.name}
+          doc={doc}
+          loadSlice={
+            doc.kind === "binary"
+              ? async (offset, length) => {
+                  const data = await call("binarySlice", {
+                    name: doc.name,
+                    offset,
+                    length,
+                    reason: doc.reason,
+                  });
+                  doc.bytes = data.bytes;
+                  doc.offset = data.offset;
+                  doc.truncated = data.truncated;
+                  doc.size = data.size;
+                  render();
+                }
+              : undefined
+          }
+        />
       ) : (
         <Editor
           doc={doc}
@@ -1440,6 +1937,11 @@ function App() {
           return;
         }
       }
+      if (e.key === "F5" && s.root && !s.panel && !s.permissions.length && !s.input && !s.palette) {
+        e.preventDefault();
+        if (!e.repeat) debugFile();
+        return;
+      }
       if (e.key === "Escape") {
         if (s.menu) update({ menu: null });
         else if (s.input) update({ input: null });
@@ -1463,10 +1965,13 @@ function App() {
           ? {
               "\u0060": toggleTerminal,
               n: () => promptPath(),
-              b: () => layout({ hideFiles: !s.hideFiles }),
+              b: () => layout({ hideFiles: !s.hideFiles, aiOnly: false }),
               l: focusAI,
+              "shift l": () => layout({ aiOnly: !s.aiOnly, showChat: true }),
               "shift f": () => layout({ side: "Search", hideFiles: false }),
               w: () => s.doc && closeDoc(s.doc),
+              "shift w": () => closeTabs(),
+              "shift x": () => show("Extensions"),
               "\\": split,
             }
           : {}),
@@ -1520,6 +2025,9 @@ function App() {
                 [Search, "Search"],
                 [GitBranch, "Source Control"],
                 [Sparkles, "AI Chat"],
+                [Bot, "GitHub Copilot"],
+                [Play, "Run and Debug"],
+                [Blocks, "Extensions"],
                 [Layers, "Context Manager"],
                 [Brain, "Project Brain"],
                 [History, "Time Machine"],
@@ -1535,19 +2043,23 @@ function App() {
                   icon={icon}
                   label={title}
                   active={
-                    s.panel === title || (s.side === title && !s.hideFiles)
+                    s.panel === title ||
+                    (index === 3 && s.aiOnly) ||
+                    (!s.aiOnly && s.side === title && !s.hideFiles)
                   }
                   onClick={() =>
                     index < 3
                       ? sidebar(title)
                       : index === 3
-                        ? layout({ showChat: !s.showChat })
-                        : show(title)
+                        ? s.aiOnly
+                          ? layout({ aiOnly: false, showChat: true })
+                          : layout({ showChat: !s.showChat })
+                        : title === "Run and Debug" ? debugFile() : show(title)
                   }
                 />
               ))}
             </nav>
-            {!s.hideFiles && (
+            {!s.aiOnly && !s.hideFiles && (
               <>
                 {s.side === "Explorer" ? (
                   <Explorer />
@@ -1571,7 +2083,8 @@ function App() {
             )}
           </>
         )}
-        <section className="center">
+        {!s.aiOnly && (
+          <section className="center">
           {doc ? (
             <>
               <Tabs />
@@ -1607,12 +2120,14 @@ function App() {
               )}
               <React.Suspense fallback={<p>Loading terminal…</p>}>
                 <ConsolePanel
+                  debugRequest={s.debugRequest}
+                  copilotRequest={s.copilotRequest}
                   key={s.root}
                   initial="Terminal"
                   height={bottom}
                   visible={s.shellVisible}
                   hide={toggleTerminal}
-                  close={() => update({ hasShell: false, shellVisible: false })}
+                  close={() => update({ hasShell: false, shellVisible: false, debugRequest: null, copilotRequest: null })}
                   diagnostics={s.diagnostics}
                   events={s.events}
                   openDiagnostic={(item) =>
@@ -1625,16 +2140,19 @@ function App() {
             </>
           )}
         </section>
-        {s.root && s.showChat && (
+        )}
+        {s.root && (s.showChat || s.aiOnly) && (
           <>
-            <ResizeBar
-              size={right}
-              min={275}
-              max={innerWidth * 0.36}
-              invert
-              change={(right) => layout({ right })}
-              reset={360}
-            />
+            {!s.aiOnly && (
+              <ResizeBar
+                size={right}
+                min={275}
+                max={innerWidth * 0.36}
+                invert
+                change={(right) => layout({ right })}
+                reset={360}
+              />
+            )}
             <Chat />
           </>
         )}
@@ -1960,6 +2478,8 @@ function Tools() {
   const order = (a, b) => Number(!!b.pin) - Number(!!a.pin);
   return (
     <Panel title={s.panel} wide={!!item && s.panel !== "Live Preview"}>
+      {s.panel === "Extensions" && <Extensions />}
+      {s.panel === "GitHub Copilot" && <GitHubPanel config={config} apply={apply} />}
       {s.panel === "Settings" && (
         <>
           <h3>Editor</h3>
@@ -1971,6 +2491,7 @@ function Tools() {
             >
               <option>Midnight</option>
               <option>Graphite</option>
+              <option>Jellyfish</option>
             </select>
           </label>
           {field("fontSize", "Editor font size (10–32)")}
@@ -2014,6 +2535,7 @@ function Tools() {
       {s.panel === "Models & usage" && (
         <>
           <Connection
+            copilot={() => show("GitHub Copilot")}
             preferred={s.preferredProvider}
             config={config}
             set={set}

@@ -14,6 +14,16 @@ const {
 const { readStream } = require("../desktop/stream.cjs");
 const { createTerminal } = require("../desktop/terminal.cjs");
 
+test("project search supports file names, path filtering and case", async t => {
+  const {ws} = fixture(t);
+  fs.writeFileSync(path.join(ws.root, "File.js"), "HELLO");
+  fs.writeFileSync(path.join(ws.root, "File.txt"), "Hello");
+  const find = options => ws.search(options, new AbortController().signal);
+  assert.deepEqual(await find({text:"file", namesOnly:true, matchCase:false, path:".js"}), [{name:"File.js"}]);
+  assert.equal((await find({text:"hello", matchCase:false})).length, 2);
+  assert.equal((await find({text:"hello", matchCase:true})).length, 0);
+});
+
 test("large text opens read-only and stays outside model file tools", t=>{
   const {ws}=fixture(t)
   const text='x'.repeat(1024*1024+1)
@@ -163,7 +173,14 @@ test("simple chat streams without automatic project data", async (t) => {
 test("workspace search and folder actions preserve scope and existing targets", async (t) => {
   const { ws } = fixture(t);
   ws.createFolder("demo");
-  assert.deepEqual(ws.index().folders, ["demo"]);
+  ws.createFolder("deep/nested/folder");
+  assert.deepEqual(ws.index().folders, [
+    "deep",
+    "deep/nested",
+    "deep/nested/folder",
+    "demo",
+  ]);
+  assert.throws(() => ws.createFolder("demo"), /exists/);
   ws.change("demo/file.txt", null, "hello\nfound here", {});
   ws.rename("demo", "src");
   assert.throws(() => ws.rename("src/file.txt", "src"), /exists/);
@@ -172,6 +189,55 @@ test("workspace search and folder actions preserve scope and existing targets", 
   const matches = await ws.search("found", new AbortController().signal);
   assert.equal(matches[0].line, 2);
   assert.equal(matches[0].name, "src/file.txt");
+});
+test("AI context sends directly without permission prompt while keeping audit and write approval", async (t) => {
+  const { ws, engine } = fixture(t);
+  engine.config.strict = false;
+  ws.change("README.md", null, "hello project", {});
+  const prompts = [];
+  engine.approve = async (request) => {
+    prompts.push(request.operation);
+    return "deny";
+  };
+  t.mock.method(global, "fetch", async () =>
+    Response.json({
+      choices: [{ message: { content: "Direct reply" } }],
+    }),
+  );
+  const res = await engine.start({
+    mode: "Ask",
+    id: "direct-ctx",
+    text: "explain",
+    history: [{ role: "user", content: "earlier" }],
+  });
+  assert.equal(res.answer, "Direct reply");
+  assert.deepEqual(prompts, []);
+  const audits = ws.list("audit");
+  assert.ok(audits.some((a) => a.choice === "auto" && /Send context/.test(a.operation)));
+});
+test("binary and arbitrary extensions like .pcy and .pyc open safely with paging", (t) => {
+  const { ws } = fixture(t);
+  const payload = Buffer.from([0x6f, 0x0d, 0x0d, 0x0a, 0x00, 0x00, 0x48, 0x65, 0x6c, 0x6c, 0x6f]);
+  fs.writeFileSync(path.join(ws.root, "module.pcy"), payload);
+  fs.writeFileSync(path.join(ws.root, "cache.pyc"), payload);
+  const doc = ws.openDocument("module.pcy");
+  assert.equal(doc.kind, "binary");
+  assert.equal(doc.readOnly, true);
+  assert.equal(doc.size, payload.length);
+  assert.deepEqual(doc.bytes, payload);
+  const slice = ws.binarySlice("cache.pyc", 6, 5);
+  assert.equal(slice.bytes.toString("ascii"), "Hello");
+  assert.equal(slice.truncated, false);
+  fs.writeFileSync(path.join(ws.root, "icon.ico"), Buffer.from([0, 0, 1, 0]));
+  assert.equal(ws.previewBytes("icon.ico").length, 4);
+  fs.writeFileSync(path.join(ws.root, "clip.mp4"), Buffer.from([0, 0, 0, 24]));
+  assert.equal(ws.previewBytes("clip.mp4").length, 4);
+  const large = Buffer.alloc(8 * 1024 * 1024 + 12, 0x41);
+  fs.writeFileSync(path.join(ws.root, "huge.bin"), large);
+  const hugeDoc = ws.openDocument("huge.bin");
+  assert.equal(hugeDoc.kind, "binary");
+  assert.equal(hugeDoc.truncated, true);
+  assert.equal(hugeDoc.bytes.length, 65536);
 });
 test(
   "two PTY sessions route real commands and exit independently",

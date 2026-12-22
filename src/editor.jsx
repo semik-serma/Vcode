@@ -7,6 +7,36 @@ import jsonWorker from "monaco-editor/esm/vs/language/json/json.worker?worker";
 import cssWorker from "monaco-editor/esm/vs/language/css/css.worker?worker";
 import htmlWorker from "monaco-editor/esm/vs/language/html/html.worker?worker";
 
+let installedSnippets = [];
+function updateSnippets({ detail }) {
+  installedSnippets = detail.filter(item => item.enabled).flatMap(item => item.snippets);
+}
+window.addEventListener("vcode-snippets", updateSnippets);
+window.vcode.call("extensions", { action: "list" })
+  .then(detail => updateSnippets({ detail }))
+  .catch(() => console.warn("Could not load snippet extensions"));
+monaco.languages.registerCompletionItemProvider("*", {
+  provideCompletionItems(model, position) {
+    const suggestions = [];
+    const language = model.getLanguageId();
+    const word = model.getWordUntilPosition(position);
+    const range = new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, position.column);
+    for (const { languages, prefixes, name, body } of installedSnippets) {
+      if (languages.length && !languages.includes(language)) continue;
+      for (const label of prefixes) {
+        if (!label.toLowerCase().startsWith(word.word.toLowerCase())) continue;
+        suggestions.push({
+          label, detail: name, range, insertText: body,
+          kind: monaco.languages.CompletionItemKind.Snippet,
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+        });
+        if (suggestions.length >= 250) return { suggestions, incomplete: true };
+      }
+    }
+    return { suggestions };
+  },
+});
+
 self.MonacoEnvironment = {
   getWorker(_, label) {
     const WorkerClass =
@@ -20,6 +50,28 @@ self.MonacoEnvironment = {
     return new WorkerClass();
   },
 };
+monaco.editor.defineTheme("jellyfish", {
+  base: "vs-dark", inherit: true,
+  rules: [
+    {token:"comment",foreground:"89858C",fontStyle:"italic"},
+    {token:"keyword",foreground:"FF006A"},
+    {token:"identifier",foreground:"FF586B"},
+    {token:"type.identifier",foreground:"08F6FB"},
+    {token:"string",foreground:"FFF600"},
+    {token:"number",foreground:"FF9100"},
+    {token:"delimiter",foreground:"EDEAFF"},
+    {token:"regexp",foreground:"E581FF"},
+  ],
+  colors:{
+    "editor.background":"#1F1F1F","editor.foreground":"#E3F4F5",
+    "editorLineNumber.foreground":"#76717B","editorLineNumber.activeForeground":"#FFF7FE",
+    "editorCursor.foreground":"#00FFFF","editor.selectionBackground":"#573374",
+    "editor.lineHighlightBorder":"#292929","editorGhostText.foreground":"#998BAE",
+    "editorBracketHighlight.foreground1":"#FFD700",
+    "editorBracketHighlight.foreground2":"#E385EE",
+    "editorBracketHighlight.foreground3":"#00FFFF",
+  }
+});
 monaco.editor.defineTheme("vcode-dark-modern", {
   base: "vs-dark",
   inherit: true,
@@ -230,7 +282,8 @@ export function Editor({
       },
     });
     monaco.editor.setTheme(
-      config.theme === "Graphite" ? "vcode-2026-dark" : "vcode-dark-modern",
+      config.theme === "Jellyfish" ? "jellyfish" :
+        config.theme === "Graphite" ? "vcode-2026-dark" : "vcode-dark-modern",
     );
     if (config.autocomplete && !doc.readOnly)
       return registerInline(doc, config, related, report, account);

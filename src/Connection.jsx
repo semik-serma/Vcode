@@ -3,9 +3,9 @@ import { ProviderKey } from "./provider-keys";
 const { call } = window.vcode;
 const clean = (e) =>
   e.message.replace(/^Error invoking remote method .+?: Error: /, "");
-export function Connection({ config, set, save, preferred }) {
+export function Connection({ config, set, save, preferred, copilot }) {
   const [provider, choose] = useState(
-    preferred || config.model?.split("/")[0] || "OpenAI",
+    preferred || (config.model?.startsWith("Copilot/") ? "OpenAI" : config.model?.split("/")[0]) || "OpenAI",
   );
   const [message, notify] = useState(""),
     [loading, busy] = useState(false),
@@ -61,6 +61,9 @@ export function Connection({ config, set, save, preferred }) {
   return (
     <section className="connect">
       <h2>AI providers</h2>
+      <button className={config.model?.startsWith("Copilot/") ? "primary" : ""} onClick={copilot}>
+        GitHub Copilot · {config.model?.startsWith("Copilot/") ? config.model.slice(8) : "Sign in or choose models"}
+      </button>
       <div className="providers">
         {["NVIDIA", "OpenRouter", "Gemini", "OpenAI", "Local"].map((p) => (
           <button

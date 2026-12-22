@@ -10,6 +10,7 @@ import {
   PanelRight,
   PanelLeft,
   PanelBottom,
+  Maximize2,
   Minus,
   Square,
   X,
@@ -134,8 +135,9 @@ export function Title({ name, commands, palette, keys, stop, active }) {
       )}
       {name && (
         <div className="layoutGroup">
-          {[PanelLeft, PanelBottom, PanelRight].map((Icon, i) => {
+          {[PanelLeft, PanelBottom, PanelRight, Maximize2].map((Icon, i) => {
             const action = commands.find((c) => c.layout === i);
+            if (!action) return null;
             return (
               <button
                 className="layout"
@@ -251,29 +253,44 @@ export function Palette({ commands, files, edit, close, commandsOnly }) {
 
 export function WorkspaceSide({ mode, edit, git, refresh }) {
   const [query, set] = useState("");
+  const [namesOnly, names] = useState(false);
+  const [matchCase, match] = useState(false);
+  const [path, filter] = useState("");
+  const ticket = useRef(0);
   const [results, list] = useState([]);
   const [message, notify] = useState("");
   async function search(e) {
     e.preventDefault();
+    const id = ++ticket.current;
     notify("Searching…");
     try {
-      const hits = await call("search", query);
+      const hits = await call("search", { text: query, namesOnly, matchCase, path });
+      if (ticket.current !== id) return;
       list(hits);
       notify(
         hits.length + " matches" + (hits.length === 250 ? " (limit)" : ""),
       );
     } catch (error) {
-      notify(error.message);
+      if (ticket.current === id) notify(error.message);
     }
   }
   if (mode === "Search")
     return (
       <aside>
         <header>SEARCH</header>
-        <form className="filter" onSubmit={search}>
+        <div className="filter">
+          <select aria-label="Search in" value={namesOnly ? "files" : "text"}
+            onChange={e => { names(e.target.value === "files"); list([]); notify(""); ticket.current++; }}>
+            <option value="text">File contents</option>
+            <option value="files">File names</option>
+          </select>
+          <button title="Match case" aria-pressed={matchCase} style={{color: matchCase ? "var(--accent)" : undefined}} onClick={() => match(!matchCase)}>Aa</button>
+        </div>
+        <form onSubmit={search}>
+        <div className="filter">
           <input
             autoFocus
-            placeholder="Search project text"
+            placeholder={namesOnly ? "Search file names" : "Search project text"}
             value={query}
             onChange={(e) => set(e.target.value)}
             required
@@ -281,6 +298,10 @@ export function WorkspaceSide({ mode, edit, git, refresh }) {
           <button title="Search">
             <Search size={14} />
           </button>
+        </div>
+        <div className="filter">
+          <input placeholder="Filter path or extension" value={path} onChange={e => filter(e.target.value)} maxLength={200} />
+        </div>
         </form>
         <small className="caption">{message}</small>
         <div className="scroll">
@@ -291,7 +312,7 @@ export function WorkspaceSide({ mode, edit, git, refresh }) {
               onClick={() => edit(hit.name, hit.line)}
             >
               <small>
-                {hit.name}:{hit.line}
+                {hit.name}{hit.line ? ":" + hit.line : ""}
               </small>
               {hit.text}
             </button>

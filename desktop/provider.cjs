@@ -75,6 +75,7 @@ function endpoint(config, provider, keys) {
     return [url.href.replace(/\/$/, "")];
   }
   if (config.localOnly) throw Error("Local Only blocks cloud providers");
+  if (provider === "Copilot") return [];
   if (!Object.hasOwn(clouds, provider)) throw Error("Unknown provider");
   const [url, key] = clouds[provider];
   const secret = keys
@@ -213,7 +214,9 @@ class Ledger {
     let data;
     try {
       signal.throwIfAborted();
-      if (run.fim && provider === "Local") {
+      if (provider === "Copilot") {
+        data = await require("./copilot.cjs").infer(run, model, messages);
+      } else if (run.fim && provider === "Local") {
         if (new URL(url).pathname !== "/v1")
           throw Error("Ollama completion requires the /v1 server URL");
         const result = await request(

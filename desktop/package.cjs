@@ -3,10 +3,12 @@ const path = require("node:path");
 if (process.platform !== "win32" || process.arch !== "x64")
   throw Error("This package target requires Windows x64");
 const root = path.resolve(__dirname, "..");
-const target = path.join(root, "release", "Vcode-win32-x64");
+const target = path.join(root, "release",
+  process.argv.includes("--jellyfish") ? "Vcode-Jellyfish-win32-x64" :
+  process.argv.includes("--copilot") ? "Vcode-Copilot-win32-x64" : "Vcode-win32-x64");
 if (fs.existsSync(target))
   throw Error(
-    "Move the previous release/Vcode-win32-x64 directory before packaging",
+    "Move the previous build before packaging: " + target,
   );
 const resources = path.join(target, "resources", "app");
 const modules = path.join(root, "node_modules");

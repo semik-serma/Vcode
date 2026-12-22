@@ -1,5 +1,15 @@
 # Vcode IDE upgrade
 
+## GitHub and workbench follow-up
+
+| Question | Evidence and conclusion | Coverage |
+| --- | --- | --- |
+| What did REA establish about the installed VS Code build? | Build folder `5333c1dd67`, workbench HTML and JS, evidence `ev_9b8c09cf28d48022f66aa2caaf010e4dfd96ee4a21ffad445a1378ffe9ea7baa`. The second pass added main.js and bootstrap-fork.js, evidence `ev_9c84ab16c54f58b05b7b30dc5f04f5a16d6e1cb7261756228756d91479b884be`. REA parsed three scripts without parse errors and reported 41 static findings. No literal IPC pairs were resolved in that selection. | Partial. 40 other files under out were unselected. This cannot establish the behavior of the extension host or the whole IDE. No VS Code bundles were copied. |
+| How should extensions load? | The [snippet guide](https://code.visualstudio.com/api/language-extensions/snippet-guide) defines declarative contributions. Import validated local data and register Monaco completion providers. | Local snippets only. VSIX, Marketplace, extension host, themes and arbitrary extension programs remain open. |
+| What debugging works? | The [debug service](https://github.com/microsoft/vscode/blob/main/src/vs/workbench/contrib/debug/browser/debugService.ts) coordinates sessions. Vcode delegates stepping and evaluation to the [Node debugger](https://nodejs.org/api/debugger.html) via a dedicated PTY. | JavaScript only. A multi-language debug adapter host, graphical watches and editor breakpoint markers remain open. |
+| How should GitHub AI connect? | [GitHub Models was retired](https://docs.github.com/en/github-models). Vcode runs [Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) as a separate tool. The installed CLI login help confirms OAuth. | Login and chat use the CLI. Live authorization and account entitlement require a user. No account token is copied into Vcode BYOK. |
+| How do users navigate large projects? | [VS Code editing](https://code.visualstudio.com/docs/editing/codebasics) informed separate name and content search, case and path filters. Explorer collapse leaves documents open. Closing all editors prompts for dirty buffers. | Literal search on indexed files up to 250 hits. No workspace regex replacement. |
+
 ## Audit and implementation order
 
 The existing checkout combined an active merge with a staged Midnight interface, PDF and image previews, two credential APIs, Monaco and a single interactive shell. The checkpoint branch `checkpoint/pre-ide-transformation` preserves the staged tree. Development proceeds in the working tree with the merge pending.

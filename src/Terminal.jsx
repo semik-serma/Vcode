@@ -69,7 +69,7 @@ function Session({ tab, visible }) {
     const observer = new ResizeObserver(resize);
     observer.observe(host.current);
     let live = true;
-    send(id, "open", { shell })
+    send(id, "open", { shell, file: tab.file, login: tab.login })
       .then(() => {
         if (!live) return;
         resize();
@@ -101,13 +101,35 @@ export function ConsolePanel({
   events,
   openDiagnostic,
   initial,
+  debugRequest,
+  copilotRequest,
 }) {
   const [tabs, setTabs] = useState(() =>
-    initial === "Terminal" ? [session(shells[0])] : [],
+    initial === "Terminal" && !debugRequest && !copilotRequest
+      ? [session(shells[0])]
+      : [],
   );
   const [active, select] = useState(tabs[0]);
   const [page, setPage] = useState(initial);
   const [shell, choose] = useState(shells[0]);
+  const seen = useRef(new Set());
+  useEffect(() => {
+    for (const request of [debugRequest, copilotRequest]) {
+      if (!request || seen.current.has(request.id)) continue;
+      seen.current.add(request.id);
+      if (tabs.length >= 8) {
+        alert("Close a terminal before opening another.");
+        continue;
+      }
+      const tab = {
+        ...session(request.file ? "Node Debug" : "GitHub Copilot"),
+        ...request,
+      };
+      setTabs((previous) => [...previous, tab]);
+      select(tab);
+      setPage("Terminal");
+    }
+  }, [debugRequest, copilotRequest]);
   function add() {
     const tab = session(shell);
     setTabs([...tabs, tab]);
@@ -183,14 +205,60 @@ export function ConsolePanel({
         <div className="sessions">
           {tabs.map((tab, i) => (
             <div key={tab.id} className={tab === active ? "chosen" : ""}>
-              <button onClick={() => select(tab)}>
-                {tab.shell} {i + 1}
+              <button title={tab.file} onClick={() => select(tab)}>
+                {tab.login ? "GitHub login" : tab.shell} {i + 1}
               </button>
               <button title="End terminal" onClick={() => end(tab)}>
                 <X size={12} />
               </button>
             </div>
           ))}
+        </div>
+      )}
+      {page === "Terminal" && active?.file && (
+        <div className="sessions">
+          {[
+            ["Continue", "cont"],
+            ["Step over", "next"],
+            ["Step in", "step"],
+            ["Step out", "out"],
+            ["Stack", "backtrace"],
+            ["Breakpoints", "breakpoints"],
+            ["Help", "help"],
+          ].map(([label, command]) => (
+            <button
+              key={command}
+              onClick={() => {
+                send(active.id, "input", command + "\r");
+                active.term?.focus();
+              }}
+            >
+              {label}
+            </button>
+          ))}
+          <form
+            style={{ display: "flex" }}
+            onSubmit={(event) => {
+              event.preventDefault();
+              const line = event.currentTarget.elements.line.value;
+              if (/^[1-9]\d{0,7}$/.test(line))
+                send(active.id, "input", "sb(" + line + ")\r");
+              active.term?.focus();
+            }}
+          >
+            <input
+              aria-label="Breakpoint line"
+              placeholder="Line"
+              name="line"
+              required
+              pattern="[1-9][0-9]{0,7}"
+              style={{ width: 60 }}
+            />
+            <button title="Set breakpoint in current script">
+              Add breakpoint
+            </button>
+          </form>
+          <button onClick={() => end(active)}>Stop</button>
         </div>
       )}
       {tabs.map((tab) => (

@@ -22,7 +22,7 @@ function createTerminal(emit) {
     for (const id of sessions.keys()) end(id);
     return Promise.all(closing);
   }
-  function handle(action, data, cwd, id = "default") {
+  function handle(action, data, cwd, id = "default", workspace) {
     if (typeof id !== "string" || !/^[a-z0-9-]{1,64}$/i.test(id))
       throw Error("Invalid terminal id");
     const child = sessions.get(id);
@@ -33,7 +33,40 @@ function createTerminal(emit) {
         throw Error("Close a terminal before opening another");
       const win = process.platform === "win32";
       const shell = data?.shell || (win ? "PowerShell" : "Bash");
-      if (!(win ? ["PowerShell", "Command Prompt"] : ["Bash"]).includes(shell))
+      const args = [shell];
+      const debug = shell === "Node Debug";
+      if (debug || shell === "GitHub Copilot") {
+        const command = debug
+          ? require("./debug.cjs").debugCommand(workspace, data.file)
+          : [
+              require("./copilot.cjs").executable(),
+              ...(data.login === true ? ["login"] : []),
+            ];
+        if (!path.isAbsolute(command[0]))
+          throw Error("Expected absolute executable path");
+        const { dialog } = require("electron");
+        const answer = dialog.showMessageBoxSync({
+          type: "warning",
+          message: debug
+            ? "Debug this JavaScript file?"
+            : "Start GitHub Copilot CLI?",
+          detail:
+            command.map((arg) => JSON.stringify(arg)).join(" ") +
+            "\n\nFolder: " +
+            cwd +
+            "\n\nOnly proceed if you trust this folder. This process has your OS permissions." +
+            (debug
+              ? " Node opens a local inspector port."
+              : " Copilot uses its own cloud access and approval settings."),
+          buttons: ["Cancel", "Start"],
+          defaultId: 0,
+          cancelId: 0,
+        });
+        if (answer !== 1) throw Error("Launch cancelled");
+        args.push(...command);
+      } else if (
+        !(win ? ["PowerShell", "Command Prompt"] : ["Bash"]).includes(shell)
+      )
         throw Error("Unsupported shell");
       const env = Object.fromEntries(
         Object.entries(process.env).filter(
@@ -44,7 +77,7 @@ function createTerminal(emit) {
         ),
       );
       // ConPTY can retain native workers after a shell exits. Bound each to one helper.
-      const proc = fork(path.join(__dirname, "pty-host.cjs"), [shell], {
+      const proc = fork(path.join(__dirname, "pty-host.cjs"), args, {
         cwd,
         stdio: ["ignore", "ignore", "ignore", "ipc"],
         env: { ...env, ELECTRON_RUN_AS_NODE: "1" },

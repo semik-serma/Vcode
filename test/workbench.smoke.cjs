@@ -48,6 +48,50 @@ module.exports = async function workbench(win) {
     "await call('mkdir','src');await call('save',{name:'src/index.js',before:null,content:'export function add(a, b) {\\n  return a + b;\\n}\\n'});await call('rename',{name:'src/index.js',destination:'src/math.js'});await refresh();await open('src/math.js')",
   );
   await until("s.doc.name==='src/math.js'&&editor");
+  const clickTitle = title => run("document.querySelector('button[title=\"" + title + "\"]').click()");
+  await clickTitle("Collapse all folders");
+  await until("document.querySelector('aside [aria-expanded=false]')");
+  await clickTitle("Expand all folders");
+  await until("document.querySelector('aside [aria-expanded=true]')");
+  await clickTitle("Extensions");
+  await until("document.querySelector('.panel')?.textContent.includes('No snippet extensions installed')");
+  await run("document.querySelector('.panel header button').click()");
+  const copilot = require("../desktop/copilot.cjs");
+  if (process.env.VCODE_CHECK_SDK) {
+    const status = await copilot.client().getAuthStatus();
+    assert.equal(typeof status.isAuthenticated, "boolean");
+    await copilot.stop();
+    console.log("Electron SDK authentication bridge passed");
+  }
+  const { catalog, login } = copilot;
+  let signedIn = false;
+  copilot.login = async () => { signedIn = true; };
+  copilot.catalog = async () => ({ signedIn, models:signedIn ? [
+    {id:"Copilot/test", name:"Test model"}, {id:"Copilot/fast", name:"Fast model"}
+  ] : [] });
+  try {
+    await clickTitle("GitHub Copilot");
+    await until("Array.from(document.querySelectorAll('.panel button')).some(b => b.textContent === 'Sign in with GitHub' && !b.disabled)");
+    await run("Array.from(document.querySelectorAll('.panel button')).find(b=>b.textContent==='Sign in with GitHub').click()");
+    await until("document.querySelector('.panel select')?.options.length===3");
+    await run("const pick=document.querySelector('.panel select');pick.value='Copilot/test';pick.dispatchEvent(new Event('change',{bubbles:true}))");
+    await run("document.querySelector('.panel button.primary').click()");
+    await until("s.config.model==='Copilot/test'&&!s.panel&&!s.hasShell");
+  } finally { Object.assign(copilot, {catalog, login}); }
+  await run("update({config:await call('config',{...s.config,theme:'Jellyfish'}),left:170})");
+  await until("document.querySelector('main')?.dataset.theme==='Jellyfish'");
+  await run("document.querySelector('.dir span').textContent='A VERY LONG WORKSPACE NAME TO TEST FOLDER OVERFLOW'");
+  await until("document.querySelector('.dir span').offsetHeight<=22 && document.querySelector('.dir small').offsetHeight<=22");
+  await capture("jellyfish");
+  await clickTitle("Search");
+  await until("document.querySelector('aside form')");
+  await until("document.querySelector('aside form').scrollWidth<=document.querySelector('aside').clientWidth && document.querySelector('aside form').offsetHeight>50");
+  await capture("search-first-frame");
+  await capture("search");
+  await clickTitle("Explorer");
+  await run("layout({left:240})");
+  console.log("Copilot login fixture, discovery without terminal and narrow Jellyfish panels passed");
+  console.log("Explorer fold controls, Extensions and GitHub panel passed");
   await run(
     "editor.pushUndoStop();editor.executeEdits('test',[{range:{startLineNumber:2,startColumn:10,endLineNumber:2,endColumn:10},text:'2 + '}]);editor.pushUndoStop();await save(s.doc);await open('README.md')",
   );
@@ -69,6 +113,28 @@ module.exports = async function workbench(win) {
   await run("await open('src/math.js')");
   await until("editor");
   console.log("Image and PDF preview passed");
+  await run(
+    "await call('save',{name:'sample.pcy',before:null,content:'magic'});await refresh()",
+  );
+  await run("await open('sample.pcy')");
+  await until("s.doc.name==='sample.pcy'");
+  await run("await open('src/math.js')");
+  await until("editor");
+  await run("layout({aiOnly:true,showChat:true})");
+  await until("document.querySelector('.chat.aiOnly') && !document.querySelector('aside') && !document.querySelector('.center')");
+  await run("layout({aiOnly:false,showChat:true,hideFiles:false})");
+  await until("document.querySelector('aside') && document.querySelector('.center')");
+  await run("document.querySelector('button[title=\"New file\"]').click()");
+  await until("document.querySelector('.treeInput')");
+  await run(
+    "const inp=document.querySelector('.treeInput');const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;set.call(inp,'CON');inp.dispatchEvent(new Event('input',{bubbles:true}))",
+  );
+  await until("document.querySelector('.treeValidation.error')");
+  await run(
+    "document.querySelector('.treeInput').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))",
+  );
+  await until("!document.querySelector('.treeInput')");
+  console.log("AI-only mode and inline Explorer creation validation passed");
   await run(
     "document.querySelector('.sash').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))",
   );
@@ -175,6 +241,9 @@ module.exports = async function workbench(win) {
       requests,
     );
     await run("await save(s.doc)");
+    await run("window.dispatchEvent(new KeyboardEvent('keydown',{key:'W',ctrlKey:true,shiftKey:true,bubbles:true}))");
+    await until("!s.docs.length && !s.doc");
+    console.log("Close all editors passed");
   } finally {
     server.closeAllConnections();
     server.close();

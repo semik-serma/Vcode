@@ -214,7 +214,20 @@ async function invoke(action, data) {
     case "usage":
       return ws.list("usage");
     case "terminal":
-      return terminal.handle(data.action, data.value, ws.root, data.id);
+      return terminal.handle(data.action, data.value, ws.root, data.id, ws);
+    case "extensions":
+      return require("./extensions.cjs").handleExtensions({ keys, dialog, win }, data);
+    case "copilotStatus":
+      return require("./copilot.cjs").available();
+    case "copilotCatalog": {
+      const copilot = require("./copilot.cjs");
+      if (data === "login" || data === "refresh") {
+        if (engine.runs.size) throw Error("Stop active AI tasks before reconnecting.");
+        if (data === "login") await copilot.login();
+        else await copilot.stop();
+      }
+      return copilot.catalog();
+    }
     case "index":
       return ws.index();
     case "mkdir":
@@ -236,6 +249,8 @@ async function invoke(action, data) {
       return require("./git.cjs").status(ws);
     case "document":
       return ws.openDocument(data);
+    case "binarySlice":
+      return ws.binarySlice(data.name, data.offset, data.length, data.reason);
     case "files":
       return ws.files();
     case "previewBytes":
@@ -521,6 +536,7 @@ app
     app.exit(1);
   });
 app.on("window-all-closed", async () => {
+  await require("./copilot.cjs").stop();
   await terminal.close();
   if (smoke) console.log("All windows closed");
   app.quit();

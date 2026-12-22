@@ -19,7 +19,11 @@ function shutdown() {
 }
 process.once("disconnect", shutdown);
 try {
-  const [program, args] = choices[process.argv[2]];
+  const [program, args] = ["Node Debug", "GitHub Copilot"].includes(
+    process.argv[2],
+  )
+    ? [process.argv[3], process.argv.slice(4)]
+    : choices[process.argv[2]];
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
   terminal = require("node-pty").spawn(program, args, {
